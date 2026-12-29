@@ -1,0 +1,16 @@
+{
+  "name": "xervali-store",
+  "version": "3.0.0",
+  "private": true,
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node client/api_server/server.js",
+    "dev": "node --watch client/api_server/server.js",
+    "build": "node scripts/build.mjs",
+    "test": "node --test client/api_server/test/*.test.cjs",
+    "admin": "node client/api_server/create-admin.js",
+    "pretest": "node scripts/build.mjs"
+  }
+}

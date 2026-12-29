@@ -1,0 +1,10 @@
+.env
+.env.*
+private/
+node_modules/
+client/api_server/test/
+test-artifacts/
+.git/
+*.sqlite*
+*.key
+*.log

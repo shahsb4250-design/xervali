@@ -1,0 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const client=path.join(root,'client'),dist=path.join(client,'dist');
+for(const name of fs.readdirSync(path.join(client,'src')))if(name.endsWith('.js'))execFileSync(process.execPath,['--check',path.join(client,'src',name)],{stdio:'inherit'});
+fs.rmSync(dist,{recursive:true,force:true});fs.mkdirSync(dist,{recursive:true});
+fs.copyFileSync(path.join(client,'index.html'),path.join(dist,'index.html'));
+fs.cpSync(path.join(client,'src'),path.join(dist,'src'),{recursive:true});
+fs.cpSync(path.join(client,'public'),dist,{recursive:true});
+console.log('Production storefront built in client/dist.');

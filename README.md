@@ -1,64 +1,103 @@
-# XERVALI Store
+# XERVALI — Vercel release 3.0.0
 
-A full‑stack luxury e‑commerce application built with **React (Vite, Tailwind CSS)** for the frontend and **Node.js/Express** for the backend.
+A complete storefront and administration application, including source, product imagery, API, hosted persistence, build configuration, migration and automated tests. This release uses Node.js 24 and Supabase PostgreSQL in production. No npm runtime dependencies are required.
 
-## ✨ Features
-- **Official Google OAuth 2.0**: Real cryptographic Google Identity Services sign-in with token verification via Google's OAuth2 endpoints & `google-auth-library`.
-- **Role-Based Access Control**: Store owner admin privilege automatically assigned to `syedismail12570@gmail.com`.
-- **Password Security**: Strong bcrypt salt-hashing with protection against rainbow table attacks.
-- **Brute-Force Rate Limiting**: Anti brute-force protection with in-memory TTL cleanup preventing memory leaks.
-- **Real-Time Admin Notifications**: WebSockets & polling for instant new-order alerts and status updates.
-- **Production-Ready**: Configured for Vercel (frontend), Render/Railway (backend), and MongoDB Atlas.
+## Deploy once to Vercel
 
----
+**Do not upload only the static build or use a static-only ZIP deploy.** The backend, authentication, roles, payments and persistent data require the complete project and Vercel Node.js Functions.
 
-## 🚀 Getting Started
+### 1. Prepare the database (one time)
+1. Create a new dedicated project at https://supabase.com/dashboard.
+2. Open SQL Editor, create a query, paste the contents of `database/supabase.sql` and run it. The migration creates the state and rate-limit tables and grants access to the privileged server role only. Do not delete these tables during later deployments.
+3. In the project's API settings, copy the Project URL and a **secret** key (sb_secret_...) or legacy **service_role** key. Never use a publishable/anon key for the backend. Never share these values or put them into browser code.
+4. Keep database backups and enable strong MFA on your Supabase and Vercel accounts.
 
-### 1. Install Dependencies
+### 2. Prepare deployment environment variables
+Extract the ZIP to a folder. At its root you should see `package.json`, `vercel.json`, `api/`, `client/`, `database/`. Import that entire folder into your own private Git repository and connect it to Vercel, or use the Vercel CLI from the extracted root (see below). Select **Other** as the framework preset and Node.js **24.x**. The included vercel.json specifies the install command, build command, output directory and API function rewrite.
+
+Before the first production deployment, in Vercel Project Settings → Environment Variables, add the following server-only values to the **Production** environment:
+
+| Variable | Value |
+| --- | --- |
+| SUPABASE_URL | Your HTTPS Supabase Project URL |
+| SUPABASE_SECRET_KEY | Your secret or service_role key |
+| APP_ENCRYPTION_KEY | A unique random 64-character hexadecimal key |
+| OWNER_PASSWORD | Initial owner password (choose a new strong unique one; never commit it) |
+| PUBLIC_ORIGIN | Exact production URL, for example https://your-store.vercel.app, no trailing slash |
+| COD_ENABLED | true if your business supports cash-on-delivery; otherwise false |
+
+Generate the encryption key on your own computer:
+
 ```bash
-# In server directory
-cd server
-npm install
-
-# In client directory
-cd ../client
-npm install
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-### 2. Configure Real Google Authentication (Optional for standard login, required for Google sign-in)
-1. Go to [Google Cloud Console](https://console.cloud.google.com/apis/credentials).
-2. Create an **OAuth 2.0 Client ID** with Application type **Web application**.
-3. Under **Authorized JavaScript origins**, add:
-   - `http://localhost:3000`
-   - Your production URL (e.g. `https://your-domain.vercel.app`)
-4. Copy your Client ID (format: `xxxx.apps.googleusercontent.com`).
-5. Add it to your `.env` files:
-   - `client/.env`: `VITE_GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com`
-   - `server/.env`: `GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com`
-*(Note: You can also paste your Google Client ID directly into the frontend config popup in the browser!)*
+Keep APP_ENCRYPTION_KEY stable and backed up; changing it invalidates encrypted authenticator secrets. All secret values belong in Vercel's environment settings, not in project files. Never use NEXT_PUBLIC_ or VITE_ prefixes for them.
 
-### 3. Run Locally
+The application defaults to the requested public Google client ID. If you prefer another public ID, set GOOGLE_CLIENT_ID. To disable Google login, provide an empty override (or change the public OAuth configuration). See below.
+
+Do not share the production database with Preview deployments. Set separate credentials for Preview if testing is needed, or disable Preview deployment access. Vercel's automatically injected URL is a fallback, but the exact PUBLIC_ORIGIN is recommended for a fixed domain, payment callbacks and email links.
+
+### 3. Deploy
+**Option A — Vercel dashboard:** import the extracted project's private Git repository and configure the production variables before deploying. Use the project root, not the client folder.
+
+**Option B — CLI:** from the extracted project root:
 ```bash
-# Terminal 1 - Backend API
-cd server
-npm start    # Runs on http://localhost:5000
+npm ci
+npm test
+npx vercel link
+```
+After linking, configure the environment variables in the dashboard, then:
+```bash
+npx vercel --prod
+```
+The CLI may require a Vercel login. The build generates the static storefront in client/dist and Vercel registers api/index.mjs as the API function. No background server or database file must be uploaded. An initial Vercel project may be created during configuration; the complete source needs no code changes after the settings are provided.
 
-# Terminal 2 - Frontend Client
-cd client
-npm run dev  # Runs on http://localhost:3000
+### 4. Verify the live environment
+Visit your deployed URL followed by `/api/health`. It should return JSON with status online and database PostgreSQL (Supabase). If it returns 503, check the SQL migration, server environment variables and Vercel function logs before accepting orders.
+
+Sign in at `/#login` with the exact email **sysedismail12570@gmail.com** (verify the spelling matches your real address) and the OWNER_PASSWORD you set. On a fresh database only this account is created as admin. The password is securely hashed; the application will never expose it. Enable two-factor authentication under Account → Security. Change the bootstrap password using that page if necessary.
+
+## Staff access management
+- Public email/password registration and verified Google sign-in create **customers**, never admins.
+- The reserved owner email cannot be registered or impersonated via Google; it uses password login.
+- Sign in as an admin and open Admin → Customers & staff.
+- Have the future administrator create a normal password account first. Choose Make administrator and confirm your own current password (and a fresh authenticator code if enabled).
+- The affected user's sessions are revoked; they must sign in again. Google-only accounts cannot be promoted until a password sign-in method exists.
+- Any authorized admin can remove another admin or their own admin status, after confirming their password and fresh MFA if active. To remove your own access, at least one other admin must remain. The system rejects last-admin removal, including simultaneous attempts; otherwise the management area would become orphaned.
+- The role history records changes with time and actor/target. Roles, password changes, order history and sessions persist across redeployments and cold starts.
+- OWNER_PASSWORD is bootstrap-only. Changing its environment value will not silently replace an existing account's password, create a second owner, or re-grant admin access. Active admins change passwords through Account → Security. Recovery depends on configured email delivery.
+
+## Google sign-in
+Your client ID is preconfigured in client/api_server/data/oauth-config.json. It is a public identifier, not a secret. In Google Cloud Console → Google Auth Platform → Clients, edit the web application OAuth client and add the exact production domain to **Authorized JavaScript origins**. Add http://localhost:3000 for local testing if desired. Configure the consent screen and eligible test users or publish the consent screen, as appropriate. This app accepts Google Identity Services credentials and validates Google's signature, audience, issuer, expiry and verified email on the server. Google admin sign-in is intentionally disabled. A successful real Google sign-in must be verified against your deployed domain and actual OAuth settings.
+
+## Optional live payment and recovery services
+- COD is available only if COD_ENABLED=true in production. Orders start unpaid; an admin must confirm cash was received after marking the order delivered.
+- To enable card payments, set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, configure a Stripe endpoint at https://your-domain/api/payments/stripe/webhook for checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.expired and checkout.session.async_payment_failed. Test before switching to live credentials. Server-side prices and webhook signatures are verified. Stripe eligibility, account configuration, fraud and refunds are business matters; do not process live orders until verified.
+- To enable password recovery, configure RESEND_API_KEY and RESET_FROM_EMAIL (verified domain/sender). Test email delivery. Without this configuration, the feature is disabled.
+- The store uses USD and configurable TAX_RATE_BPS (default 0); configure the correct currency, tax, shipping and legal policies for your actual business before public launch. The supplied catalog is sample content, not verified inventory.
+
+## Local development and testing
+Install Node.js 24.x. Set the initial owner password privately as a local environment variable or create an untracked .env file from .env.example.
+
+```bash
+npm ci
+npm run build
+npm test
+npm start
 ```
 
-### 4. Admin Credentials
-- **Admin Email**: `syedismail12570@gmail.com`
-- **Admin Password**: `Knightrider1@`
-- *(Or sign in with the real Google account matching `syedismail12570@gmail.com`)*
+Visit http://localhost:3000. Local development uses SQLite with a generated local encryption key. Its data lives in private/ and must never be committed or uploaded. The API automatically creates the owner on the first request to a fresh database if OWNER_PASSWORD is set. Production on Vercel refuses SQLite.
 
----
+`npm test` runs unit, integration, request-level security, storefront JS interaction and simulated serverless-hosted system tests. A separate `scripts/browser-test.py` can run real browser E2E after installing Python Playwright and Chromium. The browser is not included in the project.
 
-## 🌐 Deploying
-- **Frontend**: Connect the `client/` folder to Vercel. Set `VITE_GOOGLE_CLIENT_ID`.
-- **Backend**: Deploy `server/` to Render or Railway. Set `GOOGLE_CLIENT_ID` and `JWT_SECRET`.
-- **Database**: Add MongoDB Atlas connection string when transitioning from local file db to cloud.
+```bash
+python -m pip install playwright
+python -m playwright install chromium
+python scripts/browser-test.py
+```
 
-## 📄 License
-MIT License
+See TEST_REPORT.md and TEST_RESULTS.txt for the exact validation outcome. Provider mocks do not replace live Vercel, Supabase, Google, Stripe or email smoke tests.
+
+## Operational limits
+This small-store architecture stores application state in a database JSON record and uses optimistic version checks for atomic updates, with independent shared rate-limit records. It preserves consistency across concurrent serverless instances but is not an enterprise-scale database design; high-volume stores should migrate to normalized tables and independently benchmark load. Use provider backups, review laws and policies, and perform independent security assessment before accepting real payments. No application can be guaranteed free of every possible bug or vulnerability.

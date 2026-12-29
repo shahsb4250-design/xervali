@@ -1,0 +1,199 @@
+{
+  "categories": [
+    {
+      "_id": "cat_1",
+      "name": "Timepieces",
+      "slug": "timepieces",
+      "description": "Handcrafted luxury watches with automatic movements"
+    },
+    {
+      "_id": "cat_2",
+      "name": "Leather Goods",
+      "slug": "leather-goods",
+      "description": "Full-grain Italian calfskin bags and accessories"
+    },
+    {
+      "_id": "cat_3",
+      "name": "Audio & Tech",
+      "slug": "audio-tech",
+      "description": "Studio-grade acoustic monitors and wireless acoustics"
+    },
+    {
+      "_id": "cat_4",
+      "name": "Eyewear",
+      "slug": "eyewear",
+      "description": "Hand-polished acetate and titanium frames"
+    },
+    {
+      "_id": "cat_5",
+      "name": "Fragrance & Care",
+      "slug": "fragrance-care",
+      "description": "Artisanal scents extracted from rare botanical essences"
+    }
+  ],
+  "products": [
+    {
+      "_id": "prod_1",
+      "name": "Chronograph Royal Edition",
+      "category": "Timepieces",
+      "price": 1250,
+      "originalPrice": 1450,
+      "stock": 13,
+      "rating": 0,
+      "numReviews": 0,
+      "isFeatured": true,
+      "brand": "Aethelgard",
+      "description": "Masterfully built with a 41mm 316L stainless steel casing, sapphire crystal face with anti-reflective treatment, and a 48-hour mechanical power reserve. Water-resistant up to 100 meters.",
+      "images": [
+        "/images/prod_1.webp"
+      ],
+      "reviews": []
+    },
+    {
+      "_id": "prod_2",
+      "name": "Atelier Voyager Weekender Bag",
+      "category": "Leather Goods",
+      "price": 680,
+      "originalPrice": 750,
+      "stock": 22,
+      "rating": 0,
+      "numReviews": 0,
+      "isFeatured": true,
+      "brand": "Maison Luxe",
+      "description": "Crafted in Florence from vegetable-tanned Tuscan calfskin. Reinforced brass hardware, dual slip compartments, and a dedicated padded 16-inch laptop chamber make it the ideal travel companion.",
+      "images": [
+        "/images/prod_2.webp"
+      ],
+      "reviews": []
+    },
+    {
+      "_id": "prod_3",
+      "name": "Acoustic One Wireless Studio Headphones",
+      "category": "Audio & Tech",
+      "price": 490,
+      "originalPrice": 550,
+      "stock": 18,
+      "rating": 0,
+      "numReviews": 0,
+      "isFeatured": true,
+      "brand": "Sonus Elite",
+      "description": "Equipped with custom 45mm beryllium drivers, active hybrid noise cancellation, high-resolution LDAC codec support, and lambskin ear cushions for up to 38 hours of lossless listening.",
+      "images": [
+        "/images/prod_3.webp"
+      ],
+      "reviews": []
+    },
+    {
+      "_id": "prod_4",
+      "name": "Milano Aviator Titanium Sunglasses",
+      "category": "Eyewear",
+      "price": 320,
+      "originalPrice": 380,
+      "stock": 30,
+      "rating": 0,
+      "numReviews": 0,
+      "isFeatured": true,
+      "brand": "Ottica Nera",
+      "description": "Ultralight Japanese aerospace-grade titanium frame with polarized mineral glass lenses offering 100% UVA/UVB protection and hydrophobic anti-smudge coatings.",
+      "images": [
+        "/images/prod_4.webp"
+      ],
+      "reviews": []
+    },
+    {
+      "_id": "prod_5",
+      "name": "Oud Imperial Extrait de Parfum",
+      "category": "Fragrance & Care",
+      "price": 360,
+      "originalPrice": 420,
+      "stock": 25,
+      "rating": 0,
+      "numReviews": 0,
+      "isFeatured": false,
+      "brand": "Atelier Noir",
+      "description": "A rich formulation centering on wild Cambodian agarwood, Damascus rose absolute, amber resin, and velvety smoked cedar. Delivers unmatched sillage and longevity.",
+      "images": [
+        "/images/prod_5.webp"
+      ],
+      "reviews": []
+    },
+    {
+      "_id": "prod_6",
+      "name": "Executive Minimalist Leather Bifold",
+      "category": "Leather Goods",
+      "price": 195,
+      "originalPrice": 220,
+      "stock": 45,
+      "rating": 0,
+      "numReviews": 0,
+      "isFeatured": false,
+      "brand": "Maison Luxe",
+      "description": "Slim profile wallet featuring 8 credit card slots, currency divider, and RFID-shielded ballistic lining. Hand-burnished edge paint in matte charcoal.",
+      "images": [
+        "/images/prod_6.webp"
+      ],
+      "reviews": []
+    },
+    {
+      "_id": "prod_7",
+      "name": "Monaco Obsidian Automatic Watch",
+      "category": "Timepieces",
+      "price": 1890,
+      "originalPrice": 2100,
+      "stock": 8,
+      "rating": 0,
+      "numReviews": 0,
+      "isFeatured": true,
+      "brand": "Aethelgard",
+      "description": "DLC matte black coating over titanium grade 5 case. Features an open-heart exhibition caseback revealing the 28,800 bph Swiss precision movement.",
+      "images": [
+        "/images/prod_7.webp"
+      ],
+      "reviews": []
+    },
+    {
+      "_id": "prod_8",
+      "name": "Nomad Wireless Charging Valet Tray",
+      "category": "Audio & Tech",
+      "price": 240,
+      "originalPrice": 280,
+      "stock": 28,
+      "rating": 0,
+      "numReviews": 0,
+      "isFeatured": false,
+      "brand": "Sonus Elite",
+      "description": "Carved American walnut paired with pebbled Horween leather inlay. Dual Qi-certified fast charging coils power your smartphone and earbuds simultaneously.",
+      "images": [
+        "/images/prod_8.webp"
+      ],
+      "reviews": []
+    }
+  ],
+  "coupons": [
+    {
+      "_id": "coup_1",
+      "code": "WELCOME10",
+      "discountType": "percentage",
+      "discountValue": 10,
+      "minPurchase": 100,
+      "expiryDate": "2027-12-31",
+      "isActive": true,
+      "usageCount": 0
+    },
+    {
+      "_id": "coup_2",
+      "code": "LUXE50",
+      "discountType": "fixed",
+      "discountValue": 50,
+      "minPurchase": 300,
+      "expiryDate": "2027-12-31",
+      "isActive": true,
+      "usageCount": 0
+    }
+  ],
+  "settings": {
+    "announcement": "Complimentary shipping on orders of $500 or more",
+    "bannerActive": true,
+    "conciergeStatus": "Send us a message \u2014 we will reply in your account."
+  }
+}
