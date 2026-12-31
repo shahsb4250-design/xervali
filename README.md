@@ -1,6 +1,18 @@
-# XERVALI — Vercel release 3.0.0
+# XERVALI — Vercel release 3.1.0
 
 A complete storefront and administration application, including source, product imagery, API, hosted persistence, build configuration, migration and automated tests. This release uses Node.js 24 and Supabase PostgreSQL in production. No npm runtime dependencies are required.
+
+## What's new in 3.1 — Motion & Studio
+
+- Cinematic, responsive storefront with a manually controlled collection carousel, animated hero, staggered reveal and image hover transitions. Reduced-motion settings disable nonessential motion.
+- Quick add-to-bag from product cards, availability and sale filters, clear checkout and existing customer workflows.
+- Dedicated admin studio with sales reports for 7, 30, 90 and 365 days; paid revenue by payment date, previous-period comparison, average paid order, order pipeline and gross best-selling item sales.
+- Inventory overview, low-stock and sold-out filters, transactional signed bulk adjustments with reason, actor history, retry protection and CSV export.
+- Global search across products, orders, customers and coupons; order status/payment filters; product search; customer segments, lifetime paid sales and CSV.
+- Admin-only order notes, pause/re-enable coupon controls and recent administrative activity history.
+- Homepage headline, label, description and hero image can be edited under Settings. Blank values restore the original design.
+
+**Upgrade existing Vercel installations:** deployment is automatic from the updated GitHub branch. Keep the current Supabase database and environment variables unchanged. New optional fields are initialized when used, so no SQL migration, new environment variable, owner re-bootstrap or data reset is required. The activity and manual stock history starts with actions made using this version, and does not reconstruct earlier events. Activity and inventory histories are bounded (500 records each; UI shows the most recent 200/100 respectively).
 
 ## Deploy once to Vercel
 

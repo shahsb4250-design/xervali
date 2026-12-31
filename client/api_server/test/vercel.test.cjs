@@ -128,3 +128,19 @@ test('37 system: hosted catalog, search, checkout, idempotency, wishlist, suppor
   assert.equal(bids.filter(r=>r.status==='fulfilled').length,1);assert.equal(db.row.data.products.find(x=>x._id===p._id).stock,0);assert.equal(db.row.data.orders.filter(o=>o.orderItems[0].productId===p._id).length,1);assert.ok(db.conflicts>=1);
  }finally{await a.stop();await b.stop();}
 });
+test('47 hosted system: admin stock write concurrency and retry share atomic state without duplicate adjustments',async()=>{
+ const db=mockDatabase(),a=await host(db),b=await host(db);
+ try{
+  const staff=await login(a,OWNER_EMAIL),product=(await req(a,'/admin/inventory',{session:staff.cookie})).data.items.find(p=>p._id==='prod_1');
+  const payload={changes:[{productId:product._id,delta:2}],reason:'Hosted restock QA',operationKey:crypto.randomUUID()};
+  await Promise.all([req(a,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:payload}),req(b,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:payload})]);
+  assert.equal(db.row.data.products.find(p=>p._id==='prod_1').stock,product.stock+2);
+  assert.equal(db.row.data.stockMovements.length,1);
+  await Promise.all([req(a,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:{...payload,operationKey:crypto.randomUUID()}}),req(b,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:{...payload,operationKey:crypto.randomUUID()}})]);
+  assert.equal(db.row.data.products.find(p=>p._id==='prod_1').stock,product.stock+6);
+  assert.equal((await req(b,'/admin/activity',{session:staff.cookie})).data.filter(x=>x.action==='Inventory adjusted').length,3);
+  const buyer=await register(a,customer);await req(b,'/admin/inventory',{session:buyer.cookie,expected:403});
+  const report=(await req(a,'/admin/reports?days=30',{session:staff.cookie})).data;assert.equal(report.revenue,0);assert.ok(report.totalUnits>=product.stock+6);
+  assert.equal(db.initCount,1);assert.ok(db.conflicts>=1);
+ }finally{await a.stop();await b.stop();}
+});

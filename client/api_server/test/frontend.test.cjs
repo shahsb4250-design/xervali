@@ -67,3 +67,28 @@ test('38 frontend role management and password change: self-removal, revoked adm
  await h.nav('security');assert.match(h.view(),/Change password/);assert.equal(await h.form('change-password',{password:pass,newPassword:'Frontend-New-Password-42!'}),'');assert.equal(h.t.state.user,null);
  await h.nav('login');await h.form('login',{email:'customer@front.test',password:pass});assert.equal(h.t.state.user.role,'admin');assert.match(await h.nav('admin/customers'),/Role change history/);
 });
+test('45 storefront carousel controls, quick add, filters, motion and reduced-motion styles',async()=>{
+ const h=makeHarness();await h.ready;assert.match(h.view(),/Previous collection/);
+ await h.click('hero-next');assert.match(h.view(),/Time, beautifully/);await h.click('hero-slide','2');assert.match(h.view(),/Tune into/);await h.click('hero-next');assert.match(h.view(),/Objects of<br>distinction/);
+ await h.click('quick-add','prod_1');assert.equal(h.t.state.bag[0].qty,1);assert.match(h.context.localStorage.getItem('xervali-bag-v2'),/prod_1/);
+ assert.match(await h.nav('shop?sale=true&inStock=true'),/In stock only/);
+ const css=fs.readFileSync(path.resolve(__dirname,'../../src/styles.css'),'utf8');assert.match(css,/photo-enter/);assert.match(css,/will-reveal/);assert.match(css,/prefers-reduced-motion/);
+});
+test('46 admin studio exercises search, date reports, inventory adjustments, notes, filters and coupon toggle',async()=>{
+ const h=makeHarness();await h.ready;await h.nav('login');assert.equal(await h.form('login',{email:'customer@front.test',password:pass}),'');assert.equal(h.t.state.user.role,'admin');
+ assert.match(await h.nav('admin'),/Revenue trend/);await h.form('report-range',{days:'7'});assert.match(await h.nav('admin/overview?days=7'),/Last 7 days/);
+ await h.nav('admin/inventory');assert.match(h.view(),/Adjust stock/);const before=app.db.read().products.find(p=>p._id==='prod_1').stock;
+ assert.equal(await h.form('inventory-adjust',{'stock-prod_1':'2',reason:'Test restock'}),'');assert.equal(app.db.read().products.find(p=>p._id==='prod_1').stock,before+2);assert.match(h.view(),/Test restock/);
+ await h.form('admin-search',{q:'Chronograph'});assert.match(await h.nav('admin/search?q=Chronograph'),/Chronograph Royal Edition/);
+ assert.match(await h.nav('admin/customers?segment=admin'),/Lifetime paid/);
+ const o=app.db.read().orders[0];assert.match(await h.nav('admin/orders?search='+o.orderNumber),/Internal notes/);assert.equal(await h.form('order-note',{text:'<script>Internal QA</script>'},o._id),'');assert.match(h.view(),/&lt;script&gt;Internal QA&lt;\/script&gt;/);assert.ok(!h.view().includes('<script>Internal QA</script>'));
+ const coupon=app.db.read().coupons.find(c=>c.code==='FRONT10');await h.nav('admin/coupons');await h.click('pause-coupon',coupon._id);assert.equal(app.db.read().coupons.find(c=>c._id===coupon._id).isActive,false);await h.click('enable-coupon',coupon._id);assert.equal(app.db.read().coupons.find(c=>c._id===coupon._id).isActive,true);
+ assert.match(await h.nav('admin/activity'),/Inventory adjusted/);
+});
+test('49 storefront merchandising settings take effect safely and reset to original headline',async()=>{
+ const h=makeHarness();await h.ready;await h.nav('login');await h.form('login',{email:'customer@front.test',password:pass});
+ await h.nav('admin/settings');assert.match(h.view(),/Homepage merchandising/);
+ assert.equal(await h.form('settings',{announcement:'QA',bannerActive:'on',conciergeStatus:'Open',heroTitle:'New <script>QA</script>',heroLabel:'Winter edit',heroSubtitle:'A test description',heroImage:'/images/prod_2.webp'}),'');
+ assert.match(await h.nav('home'),/New &lt;script&gt;QA&lt;\/script&gt;/);assert.ok(!h.view().includes('<script>QA</script>'));assert.match(h.view(),/Winter edit/);
+ await h.nav('admin/settings');await h.form('settings',{announcement:'QA',bannerActive:'on',conciergeStatus:'Open',heroTitle:'',heroLabel:'',heroSubtitle:'',heroImage:''});assert.match(await h.nav('home'),/Objects of<br>distinction/);
+});

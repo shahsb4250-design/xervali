@@ -1,47 +1,35 @@
-# XERVALI 3.0 — Vercel release validation
-Date: 29 December 2026
+# XERVALI 3.1 — Motion & Studio release validation
+Date: 31 December 2026
 
-## Outcome
-38 automated test groups passed, 0 failed, 0 skipped. These groups contain many individual assertions; the count is of groups, not every assertion. Node 24.24.0. Tests use disposable data, synthetic passwords and mock integrations. No production customer data, owner password, private key or hosted database secret is included.
+## Automated result
+49 test groups passed, zero failed, zero skipped on Node 24.24.0. A fresh dependency-free install and production build passed. The original 38 groups were retained; 11 new groups validate this version. Tests use isolated SQLite databases, fake hosted PostgREST, synthetic accounts and mocked external providers.
 
-| Area | Validation outcome |
+| Module | Validation |
 |---|---|
-| Unit tests | PASS — owner creation and password hashing, role transitions, validators, checkout calculation, payment idempotency, cancellation, TOTP, encryption and Vercel URL normalization |
-| Customer API | PASS — signup/login/logout, authentication, wishlist, search/filter/sort, orders, reviews, coupons, loyalty, concierge, serial verification |
-| Admin API | PASS — product/category/coupon CRUD, order status, cash payment confirmation, customer access, notifications, settings, analytics and export |
-| Security | PASS — access-control boundaries, role injection, wrong password, CSRF/origin, invalid IDs and input, request size, session revocation, rate limits, MFA replay, private paths, CSV formula escaping |
-| Admin ownership transfer | PASS — exact initial email, one owner, no duplicate bootstrapping, failed unauthorized elevation, promotion, self-demotion after promoting backup, last-admin protection, fresh login, password change, audit, cold-start persistence, concurrent demotion |
-| Store transactions | PASS — SQLite durability/rollback, hosted-adapter optimistic writes/rollback and concurrent inventory reservations, order and payment idempotency |
-| Frontend | PASS — real storefront JavaScript executed against HTTP API with a DOM-adapter harness: public views, checkout, customer and admin forms, roles, password changes |
-| Hosted-system integration | PASS (simulated PostgREST) — two independent Vercel handler instances, shared state, rewrite/query forwarding, cold-start bootstrap, role races, database outage, catalog, COD, wishlist, chat, revenue, loyalty, staff operations, competing orders |
-| HTTP concurrency | PASS — 60 parallel catalog/health requests on a local disposable instance; not a production capacity benchmark |
-| Google | PASS (mock signed credentials) — signature, issuer/audience, verified email, expiry, spoofed credential/account collision rejection; supplied public client ID and headers verified |
-| Stripe | PASS (mock provider/webhook) — signed events, amount and session validation, replay, failure/retry and stock release |
-| Recovery | PASS (mock email provider) — single-use reset code, old-session revocation |
-| Responsive CSS/browser E2E | NOT VERIFIED — attempted Playwright Chromium run; the installed launcher references missing /usr/lib/chromium/chromium, so the browser could not start |
-| Production Vercel/Supabase | NOT LIVE-TESTED — no deployment project or credentials supplied; protocol, configuration and SQL reviewed, database transport simulated; migration must be run and live deployment checked by owner |
-| Real Google sign-in, Stripe, email | NOT LIVE-TESTED — require the real deployed domain, authorized OAuth origin and provider account settings |
+| Storefront | Existing public and account pages, manual collection carousel navigation, quick add, bag persistence, wishlist, filters, checkout, order history, review, concierge and safe text encoding |
+| Motion and responsive design | Styles include hero animation, reveal, hover and reduced-motion support; automated source/DOM tests pass. Visual QA requires a real browser. |
+| Analytics | Actual paid-order totals by payment date, 7/30/90/365-day date ranges, prior period, AOV, order status, paid item sales, empty data, invalid period rejection |
+| Inventory | Signed multi-product changes, validate-without-partial-write, rollback, repeated operation idempotency, movement history, catalogue consistency, CSV and concurrent remote mock writes |
+| Orders | Existing checkout and fulfillment, private notes accessible to administrators only, customer isolation, status/payment search filters and exports |
+| Customers | Search, role protection, segmentation, lifetime paid order statistics and CSV; protected credentials never returned |
+| Promotions | Existing coupon validation/creation, pause and enable changes checkout discount eligibility, malformed status rejection |
+| Settings | Homepage merchandising inputs, URL validation, escaped text, clearing restores fallback theme, existing settings preserved |
+| Activity | Human administrator actions, resource/actor/date and bounded history; private note text not exposed in general audit |
+| Security | Server role checks for all new reads and writes, session revocation, MFA, password hashing, CSRF, request limits, rate limiting, token and webhook validation |
+| Hosted-system tests | Two serverless handler instances share simulated persistent DB, concurrent stock adjustments and replay protection, consistent role changes and order reservation |
+| Real production data | No live writes or test orders performed during automated tests; new fields are additive and do not require resetting database or re-bootstrap |
+| External providers | Real Google sign-in, Stripe payment and recovery delivery were not tested by this release's automated suite. Existing provider mock tests retained. |
 
-## Test matrix
-The exact named test groups and pass/fail results are in TEST_RESULTS.txt. Re-run independently with Node.js 24.x:
+## Reference patterns
+The feature selection was informed by the documentation of established commerce platforms, not their proprietary designs:
+- Shopify admin search and activity logs: https://help.shopify.com/en/manual/shopify-admin/admin-search and https://help.shopify.com/en/manual/shopify-admin/activity-logs
+- Shopify bulk actions: https://help.shopify.com/en/manual/shopify-admin/productivity-tools/bulk-actions
+- WooCommerce analytics and order reports: https://woocommerce.com/document/woocommerce-analytics/ and https://woocommerce.com/document/woocommerce-analytics/orders-report/
 
-    npm ci
-    npm test
-
-The final archive was independently extracted into a fresh directory; offline npm ci, production build and all 38 test groups passed again. No npm runtime dependencies are installed. The optional real browser script is in scripts/browser-test.py and requires a functioning Chromium installation.
-
-## Acceptance steps before public launch
-1. Run database/supabase.sql in a new dedicated Supabase project and configure the server-only variables in Vercel.
-2. Deploy the complete project, not the static build alone. Check /api/health returns PostgreSQL (Supabase).
-3. Confirm the sole initial admin signs in with the password set in OWNER_PASSWORD. New accounts must be customers. Test promotion with a disposable password account, logout/login, and then demotion. Keep at least one administrator.
-4. Confirm roles/users/orders persist after a fresh function cold start. Review role-change history.
-5. Check the actual UI on desktop and mobile; exercise customer signup, catalog, basket, COD, delivery workflow, wishlist, chat, account security.
-6. Authorize the deployed origin in Google Console and perform an actual Google sign-in using a test customer.
-7. If using Stripe or recovery email, use provider test mode first and confirm real delivery/webhooks.
-8. Replace sample products and verify actual prices, stock, currency, taxes, delivery, business terms and privacy requirements before taking orders.
-
-## Design decisions and remaining risks
-- The requested owner email is fixed and reserved. Its initial password is deliberately NOT hardcoded or included in this release; it is read from a private server-side deployment setting and hashed when the database is initialized. A password already shared in chat should be replaced before going live.
-- Prevent removing the final administrator to protect against accidental lockout. Every admin can manage roles, including self-demotion, as long as another admin remains. Only password-sign-in accounts can become administrators.
-- Hosted PostgreSQL uses one JSON state record with compare-and-swap for correctness and rate-limit rows for shared throttling. Suitable only as a small-store starter; scalability and persistent database backup/restore require separate evaluation.
-- Production deployment and the actual browser were not completed here; the green automated suite does not establish zero defects or universal production readiness.
+## Release acceptance
+- See TEST_RESULTS.txt for exact named test groups, result and timing.
+- Re-run: npm ci; npm test. Build output: client/dist.
+- Real browser layout and production administrator workflow should be smoke-tested on the final deployed URL (desktop/mobile, administrator sign-in, reports, search, safe test stock adjustment with reconciliation).
+- Historic activity is not backfilled; new actions create new log records. Paid revenue includes order totals; best-seller gross item sales are before order discounts/tax/shipping adjustments. Reports use UTC dates. No sales forecasts or artificial revenue are generated.
+- Inventory adjustment history and administrative activity are bounded; operation retry keys are retained for the most recent 500 inventory adjustments. The store remains a small-store architecture using a shared versioned JSON record.
+- Vercel deployment uses existing environment settings. Do not drop the database or rerun bootstrap.

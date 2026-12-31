@@ -1,56 +1,67 @@
 
-> xervali-store@3.0.0 pretest
+> xervali-store@3.1.0 pretest
 > node scripts/build.mjs
 
 Production storefront built in client/dist.
 
-> xervali-store@3.0.0 test
+> xervali-store@3.1.0 test
 > node --test client/api_server/test/*.test.cjs
 
-✔ 22 storefront JS loads and renders all public views against actual API (622.747103ms)
-✔ 23 frontend customer forms: registration, wishlist, bag persistence, quantity, coupon, checkout, orders, message, logout (530.875682ms)
-✔ 24 frontend admin routes and actual form actions, settings, order shipping, notifications, chat reply and safe text escaping (421.376241ms)
-✔ 38 frontend role management and password change: self-removal, revoked admin UI, new administrator (1311.806342ms)
-✔ 01 health, configuration, HTML, stylesheet, scripts, images, security headers and private path isolation (989.425022ms)
-✔ 02 valid registration, normalization, role injection blocked, private hashes, duplicates and validation (416.626517ms)
-✔ 03 login, logout, session rotation/revocation, anonymous and forged session rejection (574.987582ms)
-✔ 04 CSRF, origin restriction, malformed JSON and non-JSON rejected (14.378849ms)
-✔ 05 catalog, search, category, sorting, pricing filters and absent products (41.772401ms)
-✔ 06 customer cannot administer any protected endpoint (20.442837ms)
-✔ 07 wishlist isolation, idempotent save, real product check and removal (8.677659ms)
-✔ 08 cart quote and server-side price, coupon minimum, shipping and invalid quantities (16.279656ms)
-✔ 09 real COD order, client payment/price manipulation ignored, duplicate key idempotency and private order access (15.508965ms)
-✔ 10 admin delivery transitions, verified payment confirmation, loyalty, serial and verified review (24.870966ms)
-✔ 11 cancellation restores stock exactly once; competing orders cannot oversell (18.538494ms)
-✔ 12 admin categories and product CRUD, validation and active category integrity (27.868227ms)
-✔ 13 coupon administration, invalid percentages and expiration, flat discount capped (17.243651ms)
-✔ 14 chat conversation privacy, sender identity and moderator reply (9.363053ms)
-✔ 15 notifications, reports, user list, safe CSV and store settings (72.818976ms)
-✔ 16 genuine TOTP enrollment, no secret exposure, MFA required, replay blocked and disable (1128.216322ms)
-✔ 17 rate limiting rejects repeated login failures (1193.214351ms)
-✔ 18 durable SQLite state and transactional rollback (3.246627ms)
-✔ 19 Stripe configured sandbox mock: stable checkout, raw signature, amount matching, successful replay, expired order stock release (175.320867ms)
-✔ 20 Google signature/audience verification with isolated generated key; rejects spoofing and account takeover (278.123031ms)
-✔ 21 password recovery mock email provider, token one-time use and prior sessions revoked (740.619247ms)
-✔ 25 oversized requests and invalid paths rejected without leaking server internals (17.834252ms)
-✔ 26 production build serves local assets, HSTS and secure session cookie (407.922675ms)
-Local 60-request read concurrency p95: 222 ms (smoke test, not a capacity benchmark).
-✔ 27 HTTP concurrency smoke test: 60 parallel catalog/health reads return valid JSON (244.771097ms)
-✔ 28 failed Stripe provider request leaves unpaid reservation and safe retry with stable provider idempotency key (172.26694ms)
-✔ 29 TOTP RFC test vector, encryption integrity and stale webhook rejection (0.734648ms)
-✔ 30 owner Google client ID default reaches API; GIS headers and explicit disable verified (14.312038ms)
-✔ 31 unit: owner bootstrap hashes credentials, exact address, missing secret rejected (1182.507025ms)
-✔ 32 unit: roles enforce last admin, Google-only restriction, audit, session revocation, stale actor (389.014503ms)
-✔ 33 unit: security validators and pure commerce quote, reservation, cancel, payment idempotency (1.049163ms)
-✔ 34 unit: remote storage rejects insecure URL and public key; optimistic concurrent writes and rollback (298.369575ms)
-✔ 35 unit: Vercel rewrite validates routing and preserves search; deployment configuration (4.05703ms)
-✔ 36 system: two cold starts, sole owner, promotion, demotion, persistent permission change, password change, admin race (3919.09735ms)
-✔ 37 system: hosted catalog, search, checkout, idempotency, wishlist, support, inventory race and staff tools (1236.726048ms)
-ℹ tests 38
+✔ 22 storefront JS loads and renders all public views against actual API (652.666328ms)
+✔ 23 frontend customer forms: registration, wishlist, bag persistence, quantity, coupon, checkout, orders, message, logout (331.048796ms)
+✔ 24 frontend admin routes and actual form actions, settings, order shipping, notifications, chat reply and safe text escaping (381.911004ms)
+✔ 38 frontend role management and password change: self-removal, revoked admin UI, new administrator (1566.278294ms)
+✔ 45 storefront carousel controls, quick add, filters, motion and reduced-motion styles (21.779887ms)
+✔ 46 admin studio exercises search, date reports, inventory adjustments, notes, filters and coupon toggle (275.440045ms)
+✔ 49 storefront merchandising settings take effect safely and reset to original headline (309.5704ms)
+✔ 01 health, configuration, HTML, stylesheet, scripts, images, security headers and private path isolation (800.643895ms)
+✔ 02 valid registration, normalization, role injection blocked, private hashes, duplicates and validation (460.761427ms)
+✔ 03 login, logout, session rotation/revocation, anonymous and forged session rejection (770.671746ms)
+✔ 04 CSRF, origin restriction, malformed JSON and non-JSON rejected (24.932385ms)
+✔ 05 catalog, search, category, sorting, pricing filters and absent products (38.652089ms)
+✔ 06 customer cannot administer any protected endpoint (64.067395ms)
+✔ 07 wishlist isolation, idempotent save, real product check and removal (14.776052ms)
+✔ 08 cart quote and server-side price, coupon minimum, shipping and invalid quantities (19.940605ms)
+✔ 09 real COD order, client payment/price manipulation ignored, duplicate key idempotency and private order access (26.957679ms)
+✔ 10 admin delivery transitions, verified payment confirmation, loyalty, serial and verified review (36.786319ms)
+✔ 11 cancellation restores stock exactly once; competing orders cannot oversell (22.361614ms)
+✔ 12 admin categories and product CRUD, validation and active category integrity (21.310345ms)
+✔ 13 coupon administration, invalid percentages and expiration, flat discount capped (26.285358ms)
+✔ 14 chat conversation privacy, sender identity and moderator reply (16.946913ms)
+✔ 15 notifications, reports, user list, safe CSV and store settings (27.312362ms)
+✔ 16 genuine TOTP enrollment, no secret exposure, MFA required, replay blocked and disable (1548.246988ms)
+✔ 17 rate limiting rejects repeated login failures (1505.227633ms)
+✔ 18 durable SQLite state and transactional rollback (4.115902ms)
+✔ 19 Stripe configured sandbox mock: stable checkout, raw signature, amount matching, successful replay, expired order stock release (277.881646ms)
+✔ 20 Google signature/audience verification with isolated generated key; rejects spoofing and account takeover (329.084643ms)
+✔ 21 password recovery mock email provider, token one-time use and prior sessions revoked (1169.895735ms)
+✔ 25 oversized requests and invalid paths rejected without leaking server internals (19.303465ms)
+✔ 26 production build serves local assets, HSTS and secure session cookie (417.760855ms)
+Local 60-request read concurrency p95: 194 ms (smoke test, not a capacity benchmark).
+✔ 27 HTTP concurrency smoke test: 60 parallel catalog/health reads return valid JSON (233.932446ms)
+✔ 28 failed Stripe provider request leaves unpaid reservation and safe retry with stable provider idempotency key (233.39847ms)
+✔ 29 TOTP RFC test vector, encryption integrity and stale webhook rejection (1.495955ms)
+✔ 30 owner Google client ID default reaches API; GIS headers and explicit disable verified (32.890233ms)
+✔ 39 unit: period analytics use paid date, true totals, previous period, top items, zero state and invalid date ranges (1100.466092ms)
+✔ 40 unit: stock changes validate atomically, calculate signed deltas, track actor, retry idempotently (14.13001ms)
+✔ 41 integration: all new reads and writes reject anonymous and customer access; no secret exposure (193.231593ms)
+✔ 42 integration: inventory batch, idempotent retry, invalid batch rollback and catalogue consistency (14.744705ms)
+✔ 43 integration: real checkout, internal notes isolated, order and customer search, paid report and CSV (22.79261ms)
+✔ 44 integration: pause and re-enable coupons immediately changes price validation, audit records accurate (12.644409ms)
+✔ 48 integration: editable merchandising settings validate URLs and preserve existing settings (16.061643ms)
+✔ 31 unit: owner bootstrap hashes credentials, exact address, missing secret rejected (1032.253702ms)
+✔ 32 unit: roles enforce last admin, Google-only restriction, audit, session revocation, stale actor (598.150648ms)
+✔ 33 unit: security validators and pure commerce quote, reservation, cancel, payment idempotency (4.584458ms)
+✔ 34 unit: remote storage rejects insecure URL and public key; optimistic concurrent writes and rollback (292.134781ms)
+✔ 35 unit: Vercel rewrite validates routing and preserves search; deployment configuration (8.472109ms)
+✔ 36 system: two cold starts, sole owner, promotion, demotion, persistent permission change, password change, admin race (4989.500229ms)
+✔ 37 system: hosted catalog, search, checkout, idempotency, wishlist, support, inventory race and staff tools (1449.37094ms)
+✔ 47 hosted system: admin stock write concurrency and retry share atomic state without duplicate adjustments (815.771236ms)
+ℹ tests 49
 ℹ suites 0
-ℹ pass 38
+ℹ pass 49
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 7456.760792
+ℹ duration_ms 9413.273735

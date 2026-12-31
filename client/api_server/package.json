@@ -1,1 +1,10 @@
-{"name":"xervali-api","private":true,"version":"2.0.0","scripts":{"start":"node server.js","dev":"node --watch server.js","test":"node --test test/*.test.cjs"}}
+{
+  "name": "xervali-api",
+  "private": true,
+  "version": "3.1.0",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/*.test.cjs"
+  }
+}

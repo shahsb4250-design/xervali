@@ -2,7 +2,7 @@
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {Store,SupabaseStore}=require('./store'),{config}=require('./config');
 const {AsyncLocalStorage}=require('node:async_hooks'),{initialOwner,roleChange}=require('./identity');
-const S=require('./security'),C=require('./commerce'),I=require('./integrations');
+const S=require('./security'),C=require('./commerce'),I=require('./integrations'),A=require('./admin');
 const {fail,str,email,integer,cents,password,random,hash,hashPassword,checkPassword,publicUser,makeTotp,verifyTotp,verifyStripeSignature}=S;
 const {id,now,byId,quote,productInput,createOrder,cancel,markPaid}=C;
 const LIMIT=64*1024;
@@ -68,7 +68,7 @@ function createApp(overrides={}){
  function publicProduct(p){return {...p,reviews:(p.reviews||[]).map(({userId,...review})=>review)};}
  function product(d,productId){const p=byId(d.products,productId);if(!p)fail(404,'Product not found.');return p;}
  function order(d,orderId,u){const o=d.orders.find(o=>o._id===orderId||o.orderNumber===orderId);if(!o||u.role!=='admin'&&o.user._id!==u._id)fail(404,'Order not found.');return o;}
- function orderView(o){const {idempotencyKey,requestFingerprint,stripeSessionId,...x}=o;return x;}
+ function orderView(o){const {idempotencyKey,requestFingerprint,stripeSessionId,staffNotes,...x}=o;return x;}
  route('GET','/health',null,async ()=>{await db.read();return {status:'online',storeName:'XERVALI',database:hosted?'PostgreSQL (Supabase)':'SQLite'};});
  route('GET','/config',null,async ()=>({googleClientId:cfg.googleClientId||null,passwordRecovery:recoveryReady,paymentMethods:[...(cfg.cod?['Cash on delivery']:[]),...(stripeReady?['Stripe']:[])],currency:'USD',taxRateBps:cfg.taxBps}));
  route('POST','/auth/register',null,async ({b,res})=>{
@@ -101,7 +101,7 @@ function createApp(overrides={}){
  route('PUT','/auth/users/([^/]+)/role','admin',async ({u,p,b,req,res})=>{
   await limit('role:'+u._id,12,15*60000);
   if(!await checkPassword(b.password,u.passwordHash))fail(401,'Confirm your current password.');
-  const result=await db.update(d=>roleChange(d,u._id,p[0],b.role,u.passwordHash,b.code,unseal));
+  const result=await db.update(d=>{const result=roleChange(d,u._id,p[0],b.role,u.passwordHash,b.code,unseal);if(result.changed)A.activity(d,u,'Role changed',result.user.name,result.user.role);return result;});
   if(result.self&&result.changed)cookie(res,'',0);
   return result;
  });
@@ -148,21 +148,22 @@ function createApp(overrides={}){
   const search=(q.get('search')||'').slice(0,120).toLowerCase();if(search)p=p.filter(x=>[x.name,x.brand,x.category,x.description].some(v=>v.toLowerCase().includes(search)));
   const cat=q.get('category');if(cat&&cat!=='all')p=p.filter(x=>x.category===cat);
   if(q.get('featured')==='true')p=p.filter(x=>x.isFeatured);
+  if(q.get('inStock')==='true')p=p.filter(x=>x.stock>0);if(q.get('sale')==='true')p=p.filter(x=>x.originalPrice>x.price);
   for(const [key,fn] of [['minPrice',(p,v)=>p.price>=v],['maxPrice',(p,v)=>p.price<=v]])if(q.has(key)){const v=Number(q.get(key));if(!Number.isFinite(v)||v<0)fail(400,'Invalid price filter.');p=p.filter(x=>fn(x,v));}
   if(q.get('sort')==='price-asc')p.sort((a,b)=>a.price-b.price);else if(q.get('sort')==='price-desc')p.sort((a,b)=>b.price-a.price);else if(q.get('sort')==='name')p.sort((a,b)=>a.name.localeCompare(b.name));
   return p.map(publicProduct);
  });
  route('GET','/products/([^/]+)',null,async ({p})=>publicProduct(product((await db.read()),p[0])));
- route('POST','/products','admin',async ({b})=>[201,await db.update(d=>{const p=productInput(d,b);d.products.push(p);return p;})]);
- route('PUT','/products/([^/]+)','admin',async ({p,b})=>await db.update(d=>{const old=product(d,p[0]);const x=productInput(d,b,old);d.products[d.products.indexOf(old)]=x;return x;}));
- route('DELETE','/products/([^/]+)','admin',async ({p})=>await db.update(d=>{product(d,p[0]);if(d.orders.some(o=>['Processing','Awaiting payment','Shipped'].includes(o.status)&&o.orderItems.some(i=>i.productId===p[0])))fail(409,'Product is part of an active order.');d.products=d.products.filter(x=>x._id!==p[0]);for(const u of d.users)u.wishlist=(u.wishlist||[]).filter(i=>i!==p[0]);return {message:'Product removed.'};}));
+ route('POST','/products','admin',async ({b,u})=>[201,await db.update(d=>{const p=productInput(d,b);d.products.push(p);A.activity(d,u,'Product created',p.name,'Catalogue updated');return p;})]);
+ route('PUT','/products/([^/]+)','admin',async ({p,b,u})=>await db.update(d=>{const old=product(d,p[0]);const x=productInput(d,b,old);d.products[d.products.indexOf(old)]=x;A.activity(d,u,'Product edited',x.name,old.stock===x.stock?'Catalogue updated':'Stock '+old.stock+' → '+x.stock);return x;}));
+ route('DELETE','/products/([^/]+)','admin',async ({p,u})=>await db.update(d=>{const removed=product(d,p[0]);if(d.orders.some(o=>['Processing','Awaiting payment','Shipped'].includes(o.status)&&o.orderItems.some(i=>i.productId===p[0])))fail(409,'Product is part of an active order.');d.products=d.products.filter(x=>x._id!==p[0]);for(const u of d.users)u.wishlist=(u.wishlist||[]).filter(i=>i!==p[0]);A.activity(d,u,'Product deleted',removed.name,'Catalogue updated');return {message:'Product removed.'};}));
  route('POST','/products/([^/]+)/reviews','user',async ({p,b,u})=>[201,await db.update(d=>{const x=product(d,p[0]);if(!d.orders.some(o=>o.user._id===u._id&&o.status==='Delivered'&&o.isPaid&&o.orderItems.some(i=>i.productId===p[0])))fail(403,'Reviews require a delivered purchase.');if(x.reviews.some(r=>r.userId===u._id))fail(409,'You already reviewed this item.');x.reviews.push({_id:id(),userId:u._id,user:u.name,rating:integer(b.rating,'rating',1,5),comment:str(b.comment,'review',2,1000),date:now()});x.numReviews=x.reviews.length;x.rating=Math.round(x.reviews.reduce((s,r)=>s+r.rating,0)/x.numReviews*10)/10;return publicProduct(x);})]);
  route('GET','/categories',null,async ()=>(await db.read()).categories);
- route('POST','/categories','admin',async ({b})=>[201,await db.update(d=>{const name=str(b.name,'category name',2,100);if(d.categories.some(c=>c.name.toLowerCase()===name.toLowerCase()))fail(409,'Category already exists.');const c={_id:id(),name,slug:name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),description:str(b.description||name,'description',1,500)};d.categories.push(c);return c;})]);
- route('DELETE','/categories/([^/]+)','admin',async ({p})=>await db.update(d=>{const c=byId(d.categories,p[0]);if(!c)fail(404,'Category not found.');if(d.products.some(x=>x.category===c.name))fail(409,'Move products before deleting this category.');d.categories=d.categories.filter(x=>x._id!==p[0]);return {message:'Category removed.'};}));
+ route('POST','/categories','admin',async ({b,u})=>[201,await db.update(d=>{const name=str(b.name,'category name',2,100);if(d.categories.some(c=>c.name.toLowerCase()===name.toLowerCase()))fail(409,'Category already exists.');const c={_id:id(),name,slug:name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),description:str(b.description||name,'description',1,500)};d.categories.push(c);A.activity(d,u,'Category created',c.name,'Catalogue updated');return c;})]);
+ route('DELETE','/categories/([^/]+)','admin',async ({p,u})=>await db.update(d=>{const c=byId(d.categories,p[0]);if(!c)fail(404,'Category not found.');if(d.products.some(x=>x.category===c.name))fail(409,'Move products before deleting this category.');d.categories=d.categories.filter(x=>x._id!==p[0]);A.activity(d,u,'Category deleted',c.name,'Catalogue updated');return {message:'Category removed.'};}));
  route('GET','/coupons','admin',async ()=>(await db.read()).coupons);
- route('POST','/coupons','admin',async ({b})=>[201,await db.update(d=>{const code=str(b.code,'code',2,50).toUpperCase();if(!/^[A-Z0-9_-]+$/.test(code))fail(400,'Invalid coupon code.');if(d.coupons.some(c=>c.code===code))fail(409,'Coupon already exists.');if(!['percentage','fixed'].includes(b.discountType))fail(400,'Invalid discount type.');const value=b.discountType==='percentage'?integer(b.discountValue,'percentage',1,100):cents(b.discountValue)/100;if(value<=0)fail(400,'Discount must be positive.');const expiry=str(b.expiryDate,'expiry date',10,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(expiry)||!Number.isFinite(Date.parse(expiry))||new Date(expiry).toISOString().slice(0,10)!==expiry||Date.parse(expiry+'T23:59:59Z')<Date.now())fail(400,'Choose a valid future expiration.');const c={_id:id(),code,discountType:b.discountType,discountValue:value,minPurchase:cents(b.minPurchase??0)/100,expiryDate:expiry,isActive:true,usageCount:0};d.coupons.push(c);return c;})]);
- route('DELETE','/coupons/([^/]+)','admin',async ({p})=>await db.update(d=>{if(!byId(d.coupons,p[0]))fail(404,'Coupon not found.');d.coupons=d.coupons.filter(c=>c._id!==p[0]);return {message:'Coupon removed.'};}));
+ route('POST','/coupons','admin',async ({b,u})=>[201,await db.update(d=>{const code=str(b.code,'code',2,50).toUpperCase();if(!/^[A-Z0-9_-]+$/.test(code))fail(400,'Invalid coupon code.');if(d.coupons.some(c=>c.code===code))fail(409,'Coupon already exists.');if(!['percentage','fixed'].includes(b.discountType))fail(400,'Invalid discount type.');const value=b.discountType==='percentage'?integer(b.discountValue,'percentage',1,100):cents(b.discountValue)/100;if(value<=0)fail(400,'Discount must be positive.');const expiry=str(b.expiryDate,'expiry date',10,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(expiry)||!Number.isFinite(Date.parse(expiry))||new Date(expiry).toISOString().slice(0,10)!==expiry||Date.parse(expiry+'T23:59:59Z')<Date.now())fail(400,'Choose a valid future expiration.');const c={_id:id(),code,discountType:b.discountType,discountValue:value,minPurchase:cents(b.minPurchase??0)/100,expiryDate:expiry,isActive:true,usageCount:0};d.coupons.push(c);A.activity(d,u,'Coupon created',c.code,'Promotion created');return c;})]);
+ route('DELETE','/coupons/([^/]+)','admin',async ({p,u})=>await db.update(d=>{const c=byId(d.coupons,p[0]);if(!c)fail(404,'Coupon not found.');d.coupons=d.coupons.filter(c=>c._id!==p[0]);A.activity(d,u,'Coupon deleted',c.code,'Promotion removed');return {message:'Coupon removed.'};}));
  route('POST','/coupons/validate',null,async ({b})=>{const q=quote((await db.read()),b.orderItems,b.code,cfg.taxBps);return {valid:true,discountAmount:q.discountAmount,totalPrice:q.totalPrice};});
  route('POST','/orders/quote',null,async ({b})=>quote((await db.read()),b.orderItems,b.couponCode,cfg.taxBps));
  route('POST','/orders','user',async ({b,u})=>{
@@ -170,7 +171,7 @@ function createApp(overrides={}){
   const result=await db.update(d=>createOrder(d,u,b,cfg.taxBps,method));return [result.created?201:200,orderView(result.order)];
  });
  route('GET','/orders/my','user',async ({u})=>(await db.read()).orders.filter(o=>o.user._id===u._id).map(orderView));
- route('GET','/orders','admin',async ()=>(await db.read()).orders.map(orderView));
+ route('GET','/orders','admin',async ()=>(await db.read()).orders.map(o=>({...orderView(o),staffNotes:o.staffNotes||[]})));
  route('GET','/orders/([^/]+)','user',async ({p,u})=>orderView(order((await db.read()),p[0],u)));
  route('POST','/orders/([^/]+)/checkout','user',async ({p,u})=>{
   if(!stripeReady)fail(503,'Card payments are not configured.');
@@ -182,15 +183,15 @@ function createApp(overrides={}){
   if(typeof session.id!=='string'||typeof session.url!=='string'||!session.url.startsWith('https://checkout.stripe.com/'))fail(502,'Invalid provider response.');
   await db.update(d=>{const x=order(d,p[0],u);x.stripeSessionId=session.id;x.checkoutUrl=session.url;});return {url:session.url};
  });
- route('POST','/orders/([^/]+)/cancel','user',async ({p,u})=>await db.update(d=>{const o=order(d,p[0],u);if(o.checkoutStarted&&o.status!=='Cancelled')fail(409,'Card checkout must expire before cancellation.');cancel(d,o);return orderView(o);}));
+ route('POST','/orders/([^/]+)/cancel','user',async ({p,u})=>await db.update(d=>{const o=order(d,p[0],u);if(o.checkoutStarted&&o.status!=='Cancelled')fail(409,'Card checkout must expire before cancellation.');cancel(d,o);A.activity(d,u,'Order cancelled',o.orderNumber,'Stock restored if eligible');return orderView(o);}));
  route('PUT','/orders/([^/]+)/status','admin',async ({p,b,u})=>await db.update(d=>{
-  const o=order(d,p[0],u);if(b.status==='Cancelled'){if(o.checkoutStarted&&o.status!=='Cancelled')fail(409,'Card checkout must expire before cancellation.');cancel(d,o);return orderView(o);}
+  const o=order(d,p[0],u);if(b.status==='Cancelled'){if(o.checkoutStarted&&o.status!=='Cancelled')fail(409,'Card checkout must expire before cancellation.');cancel(d,o);A.activity(d,u,'Order cancelled',o.orderNumber,'Stock restored if eligible');return orderView(o);}
   const next={Processing:['Shipped'],Shipped:['Delivered'],Delivered:[],Cancelled:[]}[o.status]||[];
   if(o.status!==b.status&&!next.includes(b.status))fail(409,'Invalid order status transition.');
   if(o.paymentMethod==='Stripe'&&!o.isPaid)fail(409,'Cannot ship an unpaid card order.');
-  if(b.status==='Shipped')o.trackingNumber=str(b.trackingNumber||o.trackingNumber,'tracking number',2,100);o.status=b.status;return orderView(o);
+  if(b.status==='Shipped')o.trackingNumber=str(b.trackingNumber||o.trackingNumber,'tracking number',2,100);o.status=b.status;A.activity(d,u,'Order updated',o.orderNumber,o.status);return orderView(o);
  }));
- route('POST','/orders/([^/]+)/confirm-cod','admin',async ({p,u})=>await db.update(d=>{const o=order(d,p[0],u);if(o.paymentMethod!=='Cash on delivery'||o.status!=='Delivered')fail(409,'Only delivered cash-on-delivery orders can be confirmed.');return orderView(markPaid(d,o));}));
+ route('POST','/orders/([^/]+)/confirm-cod','admin',async ({p,u})=>await db.update(d=>{const o=order(d,p[0],u);if(o.paymentMethod!=='Cash on delivery'||o.status!=='Delivered')fail(409,'Only delivered cash-on-delivery orders can be confirmed.');if(!o.isPaid)A.activity(d,u,'Cash payment recorded',o.orderNumber,'COD confirmed');return orderView(markPaid(d,o));}));
  route('GET','/wishlist','user',async ({u})=>(await db.read()).products.filter(x=>(u.wishlist||[]).includes(x._id)).map(publicProduct));
  route('POST','/wishlist','user',async ({u,b})=>await db.update(d=>{const x=byId(d.users,u._id);product(d,str(b.productId,'product ID'));x.wishlist=[...new Set([...(x.wishlist||[]),b.productId])];return d.products.filter(p=>x.wishlist.includes(p._id)).map(publicProduct);}));
  route('DELETE','/wishlist/([^/]+)','user',async ({u,p})=>await db.update(d=>{const x=byId(d.users,u._id);x.wishlist=(x.wishlist||[]).filter(i=>i!==p[0]);return d.products.filter(p=>x.wishlist.includes(p._id)).map(publicProduct);}));
@@ -203,13 +204,26 @@ function createApp(overrides={}){
  route('GET','/notifications','admin',async ()=>{const n=(await db.read()).notifications;return {notifications:n,unreadCount:n.filter(x=>!x.read).length};});
  route('PUT','/notifications/read-all','admin',async ()=>await db.update(d=>{d.notifications.forEach(n=>n.read=true);return {notifications:d.notifications,unreadCount:0};}));
  route('PUT','/notifications/([^/]+)/read','admin',async ({p})=>await db.update(d=>{const n=byId(d.notifications,p[0]);if(!n)fail(404,'Notification not found.');n.read=true;return {notifications:d.notifications,unreadCount:d.notifications.filter(x=>!x.read).length};}));
+ route('GET','/admin/reports','admin',async ({url})=>A.report(await db.read(),Number(url.searchParams.get('days')||30)));
+ route('GET','/admin/inventory','admin',async ()=>A.inventory(await db.read()));
+ route('POST','/admin/inventory/adjust','admin',async ({u,b})=>await db.update(d=>A.adjustStock(d,u,b)));
+ route('GET','/admin/customers','admin',async ()=>A.customers(await db.read()));
+ route('GET','/admin/search','admin',async ({url})=>A.search(await db.read(),url.searchParams.get('q')));
+ route('GET','/admin/activity','admin',async ()=>((await db.read()).adminActivity||[]).slice(0,200));
+ route('POST','/admin/orders/([^/]+)/notes','admin',async ({p,u,b})=>[201,await db.update(d=>A.addNote(d,u,order(d,p[0],u),b.text))]);
+ route('PUT','/admin/coupons/([^/]+)/active','admin',async ({p,u,b})=>await db.update(d=>{
+  const c=byId(d.coupons,p[0]);if(!c)fail(404,'Coupon not found.');if(typeof b.active!=='boolean')fail(400,'Invalid coupon status.');
+  if(c.isActive!==b.active){c.isActive=b.active;A.activity(d,u,b.active?'Coupon enabled':'Coupon paused',c.code,'Promotion updated');}return c;
+ }));
  route('GET','/analytics','admin',async ()=>{const d=(await db.read());const paid=d.orders.filter(o=>o.isPaid);return {revenue:paid.reduce((s,o)=>s+cents(o.totalPrice),0)/100,totalOrders:d.orders.length,paidOrders:paid.length,customers:d.users.filter(u=>u.role==='customer').length,products:d.products.length,lowStock:d.products.filter(p=>p.stock<=5),recentOrders:d.orders.slice(0,5).map(orderView)};});
  route('GET','/settings',null,async ()=>(await db.read()).settings);
- route('PUT','/settings','admin',async ({b})=>await db.update(d=>{if(Object.hasOwn(b,'announcement'))d.settings.announcement=str(b.announcement,'announcement',1,250);if(Object.hasOwn(b,'bannerActive')){if(typeof b.bannerActive!=='boolean')fail(400,'Invalid banner status.');d.settings.bannerActive=b.bannerActive;}if(Object.hasOwn(b,'conciergeStatus'))d.settings.conciergeStatus=str(b.conciergeStatus,'concierge status',1,250);return d.settings;}));
+ route('PUT','/settings','admin',async ({b,u})=>await db.update(d=>{if(Object.hasOwn(b,'announcement'))d.settings.announcement=str(b.announcement,'announcement',1,250);if(Object.hasOwn(b,'bannerActive')){if(typeof b.bannerActive!=='boolean')fail(400,'Invalid banner status.');d.settings.bannerActive=b.bannerActive;}if(Object.hasOwn(b,'conciergeStatus'))d.settings.conciergeStatus=str(b.conciergeStatus,'concierge status',1,250);for(const [field,label,max] of [['heroTitle','homepage headline',90],['heroSubtitle','homepage description',250],['heroLabel','homepage collection label',50]])if(Object.hasOwn(b,field))d.settings[field]=str(b[field],label,0,max);if(Object.hasOwn(b,'heroImage')){const image=str(b.heroImage,'homepage image',0,1000);if(image&&!/^\/images\/[a-zA-Z0-9_.-]+$/.test(image)&&!/^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?\//.test(image))fail(400,'Use an HTTPS image URL or local image.');d.settings.heroImage=image;}A.activity(d,u,'Store settings changed','Settings','Public storefront settings updated');return d.settings;}));
  route('GET','/serial/([^/]+)',null,async ({p})=>{const o=(await db.read()).orders.find(o=>o.serialCode===p[0]&&o.isPaid&&o.status==='Delivered');if(!o)fail(404,'No verified serial record found.');return {verified:true,products:o.orderItems.map(i=>i.name)};});
  route('POST','/orders/([^/]+)/serial','admin',async ({p,u})=>await db.update(d=>{const o=order(d,p[0],u);if(!o.isPaid||o.status!=='Delivered')fail(409,'Serials require a paid delivered order.');o.serialCode=o.serialCode||random().slice(0,24).toUpperCase();return orderView(o);}));
- route('GET','/export/(orders|products)','admin',async ({p,res})=>{
+ route('GET','/export/(orders|products|customers|inventory)','admin',async ({p,res})=>{
   const d=(await db.read()),rows=p[0]==='orders'?[['Order','Customer','Total USD','Paid','Status'],...d.orders.map(o=>[o.orderNumber,o.user.email,o.totalPrice,o.isPaid,o.status])]:[['Name','Category','Price USD','Stock'],...d.products.map(p=>[p.name,p.category,p.price,p.stock])];
+  if(p[0]==='customers')rows.splice(0,rows.length,['Name','Email','Role','Orders','Paid orders','Lifetime paid USD'],...A.customers(d).map(u=>[u.name,u.email,u.role,u.orderCount,u.paidOrders,u.lifetimeSpend]));
+  if(p[0]==='inventory')rows.splice(0,rows.length,['Product','Category','Stock','Price USD'],...A.inventory(d).items.map(i=>[i.name,i.category,i.stock,i.price]));
   res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="xervali-'+p[0]+'.csv"','Cache-Control':'no-store'});res.end(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'));return undefined;
  });
  async function handler(req,res){
