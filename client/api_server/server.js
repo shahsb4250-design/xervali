@@ -130,27 +130,48 @@ function createApp(overrides={}){
   });cookie(res,'',0);return {message:'Password changed. Sign in again.'};
  });
  route('POST','/auth/logout',null,async ({req,res})=>{const t=sessionToken(req);if(t)await db.update(d=>{d.sessions=d.sessions.filter(s=>s.hash!==hash(t));});cookie(res,'',0);return {message:'Signed out.'};});
+ const recoveryDigest=(challenge,code)=>crypto.createHmac('sha256',secretKey).update('xervali-password-otp-v1:'+challenge+':'+code).digest('hex');
  route('POST','/auth/forgot-password',null,async ({b,req})=>{
   if(!recoveryReady)fail(503,'Password recovery email has not been configured.');
   const e=email(b.email);
   await limit('reset-ip:'+ip(req),10,15*60000);
   await limit('reset-email:'+e,3,30*60000);
+  const challenge=random(),challengeHash=hash(challenge),code=String(crypto.randomInt(0,1000000)).padStart(6,'0'),digest=recoveryDigest(challenge,code);
   const u=(await db.read()).users.find(u=>u.email===e&&u.passwordHash);
   if(u){
-   const token=random(),digest=hash(token);
-   await db.update(d=>{d.resets=d.resets.filter(r=>r.expires>Date.now());d.resets.push({hash:digest,userId:u._id,expires:Date.now()+1800000});});
-   try{await I.mailReset(cfg,e,token,external);}
-   catch{await db.update(d=>{d.resets=d.resets.filter(r=>r.hash!==digest);});console.error('Password recovery email delivery failed. Check email provider configuration.');}
+   const saved=await db.update(d=>{const fresh=byId(d.users,u._id);if(!fresh||fresh.passwordHash!==u.passwordHash)return false;d.resets=d.resets.filter(r=>r.expires>Date.now());d.resets.push({kind:'otp',challengeHash,hash:digest,userId:u._id,attempts:0,expires:Date.now()+600000});return true;});
+   if(saved)try{await I.mailReset(cfg,e,code,external);}
+   catch{await db.update(d=>{d.resets=d.resets.filter(r=>r.challengeHash!==challengeHash);});}
   }
-  return {message:'If an eligible account exists, we will attempt to email a reset link.'};
+  // Same response for an unknown address or unavailable account; never confirm account existence.
+  return {challenge,expiresIn:600,message:'If your account is eligible, an email containing a six-digit code will be sent.'};
  });
  route('POST','/auth/reset-password',null,async ({b,req,res})=>{
   await limit('reset-submit:'+ip(req),10,15*60000);
-  const token=str(b.token,'reset token',64,64);
-  if(!/^[a-f0-9]{64}$/.test(token))fail(400,'Reset link is invalid or expired.');
-  const digest=hash(token),candidate=(await db.read()).resets.find(r=>r.hash===digest&&r.expires>Date.now());if(!candidate)fail(400,'Reset link is invalid or expired.');
-  const pw=await hashPassword(b.password);
-  await db.update(d=>{const r=d.resets.find(r=>r.hash===digest&&r.expires>Date.now());if(!r)fail(400,'Reset link is invalid or expired.');const u=byId(d.users,r.userId);if(!u)fail(400,'Reset link is invalid.');u.passwordHash=pw;d.resets=d.resets.filter(x=>x.userId!==u._id);d.sessions=d.sessions.filter(x=>x.userId!==u._id);});cookie(res,'',0);return {message:'Password changed. Please sign in.'};
+  if(b.challenge!==undefined||b.code!==undefined){
+   const challenge=str(b.challenge,'recovery request',64,64),code=str(b.code,'six-digit code',6,6);
+   if(!/^[a-f0-9]{64}$/.test(challenge)||!/^\d{6}$/.test(code))fail(400,'Enter a valid six-digit recovery code.');
+   const challengeHash=hash(challenge),digest=recoveryDigest(challenge,code);
+   await limit('reset-challenge:'+challengeHash,6,10*60000);
+   const pw=await hashPassword(b.password);
+   // Return rather than throw inside the transaction so incorrect attempts persist, including on Supabase.
+   const changed=await db.update(d=>{
+    const r=d.resets.find(x=>x.kind==='otp'&&x.challengeHash===challengeHash&&x.expires>Date.now()&&(x.attempts||0)<5);
+    if(!r)return false;
+    if(!S.safeEqual(r.hash,digest)){r.attempts=(r.attempts||0)+1;return false;}
+    const u=byId(d.users,r.userId);if(!u?.passwordHash)return false;
+    u.passwordHash=pw;d.resets=d.resets.filter(x=>x.userId!==u._id);d.sessions=d.sessions.filter(x=>x.userId!==u._id);return true;
+   });
+   if(!changed)fail(400,'The code is incorrect or expired. Request a new code if needed.');
+  }else{
+   // Previously issued reset links remain usable until their original expiration.
+   const token=str(b.token,'reset token',64,64);
+   if(!/^[a-f0-9]{64}$/.test(token))fail(400,'Reset link is invalid or expired.');
+   const digest=hash(token),candidate=(await db.read()).resets.find(r=>!r.kind&&r.hash===digest&&r.expires>Date.now());if(!candidate)fail(400,'Reset link is invalid or expired.');
+   const pw=await hashPassword(b.password);
+   await db.update(d=>{const r=d.resets.find(r=>!r.kind&&r.hash===digest&&r.expires>Date.now());if(!r)fail(400,'Reset link is invalid or expired.');const u=byId(d.users,r.userId);if(!u)fail(400,'Reset link is invalid.');u.passwordHash=pw;d.resets=d.resets.filter(x=>x.userId!==u._id);d.sessions=d.sessions.filter(x=>x.userId!==u._id);});
+  }
+  cookie(res,'',0);return {message:'Password changed. Please sign in.'};
  });
  route('GET','/2fa/status','user',async ({u})=>({enabled:!!u.totpSecret}));
  route('POST','/2fa/setup','user',async ({u,b})=>{

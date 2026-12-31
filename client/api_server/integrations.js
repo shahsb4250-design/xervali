@@ -29,27 +29,43 @@ function mailProvider(cfg){
  if(cfg.resendKey&&cfg.resetFrom)return 'resend';
  return null;
 }
+// Log only allowlisted provider status codes, never addresses, credentials, or email contents.
+function mailDiagnostic(error,provider){
+ const allowed=['EAUTH','ECONNECTION','ETIMEDOUT','ESOCKET','EENVELOPE','EMESSAGE','EDNS','EPROTOCOL','EREJECTED','RESEND_HTTP','EMAIL_UNCONFIGURED'];
+ const code=allowed.includes(error?.code)?error.code:'UNKNOWN';
+ const stage=['CONN','CONNECT','AUTH','AUTH PLAIN','AUTH LOGIN','EHLO','STARTTLS','MAIL FROM','RCPT TO','DATA'].includes(error?.command)?error.command:'unknown';
+ const status=Number(error?.responseCode);return {provider,code,stage,...(Number.isInteger(status)&&status>=400&&status<=599?{status}:{})};
+}
 async function sendMail(cfg,to,subject,text,request=fetch,key){
+ const provider=mailProvider(cfg);
  try{
-  const provider=mailProvider(cfg);
   if(provider==='gmail'){
    const create=cfg.gmailTransportFactory||require('nodemailer').createTransport;
-   const transport=create({host:'smtp.gmail.com',port:465,secure:true,auth:{user:cfg.gmailUser,pass:cfg.gmailAppPassword},connectionTimeout:8000,greetingTimeout:8000,socketTimeout:15000,logger:false,debug:false,tls:{minVersion:'TLSv1.2'},disableFileAccess:true,disableUrlAccess:true});
-   try{
-    const result=await transport.sendMail({from:{name:'XERVALI',address:cfg.gmailUser},to:{address:to},subject,text,...(key?{messageId:'<xervali-cart-'+key+'@gmail.com>'}:{})});
-    if(!Array.isArray(result.accepted)||!result.accepted.some(address=>String(address).toLowerCase()===to.toLowerCase())||result.rejected?.length)throw Error();
-   }finally{transport.close();}
-   return;
+   // Only retry an alternate TLS port after an unequivocal pre-delivery connection failure.
+   for(const port of [465,587]){
+    const transport=create({host:'smtp.gmail.com',port,secure:port===465,requireTLS:port===587,auth:{user:cfg.gmailUser,pass:cfg.gmailAppPassword},connectionTimeout:6500,greetingTimeout:6500,socketTimeout:12000,logger:false,debug:false,tls:{minVersion:'TLSv1.2'},disableFileAccess:true,disableUrlAccess:true});
+    try{
+     const result=await transport.sendMail({from:{name:'XERVALI',address:cfg.gmailUser},to:{address:to},subject,text,...(key?{messageId:'<xervali-cart-'+key+'@gmail.com>'}:{})});
+     if(!Array.isArray(result.accepted)||!result.accepted.some(address=>String(address).toLowerCase()===to.toLowerCase())||result.rejected?.length)throw Object.assign(Error('Recipient rejected'),{code:'EREJECTED'});
+     console.info('XERVALI email accepted by Gmail SMTP');
+     return;
+    }catch(error){
+     const safe=mailDiagnostic(error,provider);
+     if(port===465&&['ECONNECTION','ETIMEDOUT','ESOCKET'].includes(safe.code)&&['CONN','CONNECT','EHLO','STARTTLS'].includes(safe.stage)){console.warn('XERVALI Gmail SMTP connection retry',JSON.stringify(safe));continue;}
+     throw error;
+    }finally{transport.close();}
+   }
   }
-  if(provider!=='resend')throw Error();
+  if(provider!=='resend')throw Object.assign(Error(),{code:'EMAIL_UNCONFIGURED'});
   const headers={Authorization:'Bearer '+cfg.resendKey,'Content-Type':'application/json'};
   if(key)headers['Idempotency-Key']='xervali-cart-'+key;
   const r=await request('https://api.resend.com/emails',{method:'POST',headers,body:JSON.stringify({from:cfg.resetFrom,to:[to],subject,text}),signal:AbortSignal.timeout(8000),redirect:'error'});
-  if(!r.ok)throw Error();
- }catch{fail(502,'Email service is temporarily unavailable.');}
+  if(!r.ok)throw Object.assign(Error(),{code:'RESEND_HTTP',responseCode:r.status});
+  console.info('XERVALI email accepted by Resend');
+ }catch(error){console.error('XERVALI email delivery failed',JSON.stringify(mailDiagnostic(error,provider)));fail(502,'Email service is temporarily unavailable.');}
 }
-async function mailReset(cfg,to,token,request=fetch){
- return sendMail(cfg,to,'XERVALI password reset','Reset your password within 30 minutes: '+cfg.origin+'/#reset/'+token+'\nIf you did not request a reset, ignore this message.',request);
+async function mailReset(cfg,to,code,request=fetch){
+ return sendMail(cfg,to,'XERVALI password recovery code','Your XERVALI password recovery code is: '+code+'\n\nEnter this six-digit code on the password recovery page. It expires in 10 minutes and can be used only once. Never share it with anyone. If you did not request a reset, ignore this message.',request);
 }
 async function shoppingGuide(cfg,question,products,request=fetch){
  const items=products.filter(p=>p.stock>0).slice(0,100).map(p=>({id:p._id,name:p.name,category:p.category,priceUSD:p.price,description:p.description.slice(0,250)}));

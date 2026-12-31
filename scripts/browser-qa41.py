@@ -52,7 +52,7 @@ def check_guest(page,base,live=False):
         expect(page.locator('input[name=confirmPassword]')).to_be_visible();width(page)
         visit(page,base,'forgot','Forgot your password')
         if cfg.get('passwordRecovery'):
-            expect(page.get_by_role('button',name='Send reset link')).to_be_visible()
+            expect(page.get_by_role('button',name='Send recovery code')).to_be_visible()
         else:
             expect(page.get_by_text('Email recovery is temporarily unavailable.')).to_be_visible()
         width(page)

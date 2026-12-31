@@ -116,7 +116,8 @@ test('63 account menu, accessible sign-in and register tabs, recovery availabili
  v=await h.nav('register');assert.match(v,/Confirm password/);
  assert.match(await h.form('register',{name:'Mismatch',email:'mismatch@front.test',password:pass,confirmPassword:'wrong'}),/Passwords do not match/);
  assert.match(await h.nav('forgot'),/Email recovery is temporarily unavailable/);
- h.t.state.config.passwordRecovery=true;assert.match(await h.nav('forgot'),/Send reset link/);
+ h.t.state.config.passwordRecovery=true;assert.match(await h.nav('forgot'),/Send recovery code/);
+ h.t.state.recovery={email:'buyer@example.test',challenge:'a'.repeat(64)};assert.match(await h.nav('forgot'),/Enter your recovery code/);assert.match(h.view(),/6-digit recovery code/);assert.match(h.view(),/Send another code/);assert.match(await h.form('recovery-code',{code:'000000',password:pass,confirmPassword:'wrong'}),/Passwords do not match/);await h.click('recovery-change');assert.match(h.view(),/Send recovery code/);
  assert.match(await h.nav('reset/not-valid'),/Reset link is invalid/);
  assert.match(await h.nav('reset/'+'a'.repeat(64)),/Confirm password/);
  assert.match(await h.form('reset',{password:pass,confirmPassword:'wrong'}),/Passwords do not match/);

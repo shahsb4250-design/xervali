@@ -153,7 +153,7 @@ test('20 Google signature/audience verification with isolated generated key; rej
 });
 test('21 password recovery mock email provider, token one-time use and prior sessions revoked',async()=>{
  let mail;const {app:x,base:at}=await start({origin:'https://store.example.test',resendKey:'test-key',resetFrom:'test@example.test',fetch:async(url,opts)=>{mail=JSON.parse(opts.body);return Response.json({id:'email-test'});}});
- try{const u=await api('/auth/register',{method:'POST',at,data:alice,expected:201});await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email}});assert.equal(mail.to[0],alice.email);const token=mail.text.match(/#reset\/([a-f0-9]{64})/)[1];await api('/auth/reset-password',{method:'POST',at,data:{token,password:'NewTestPassword-123!'}});await api('/auth/profile',{at,session:u.cookie,expected:401});await api('/auth/reset-password',{method:'POST',at,data:{token,password:pwd},expected:400});await api('/auth/login',{method:'POST',at,data:alice,expected:401});await api('/auth/login',{method:'POST',at,data:{email:alice.email,password:'NewTestPassword-123!'}});}finally{await stop(x);}
+ try{const u=await api('/auth/register',{method:'POST',at,data:alice,expected:201});const {data:{challenge}}=await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email}});assert.equal(mail.to[0],alice.email);const code=mail.text.match(/code is: (\d{6})/)[1];await api('/auth/reset-password',{method:'POST',at,data:{challenge,code,password:'NewTestPassword-123!'}});await api('/auth/profile',{at,session:u.cookie,expected:401});await api('/auth/reset-password',{method:'POST',at,data:{challenge,code,password:pwd},expected:400});await api('/auth/login',{method:'POST',at,data:alice,expected:401});await api('/auth/login',{method:'POST',at,data:{email:alice.email,password:'NewTestPassword-123!'}});}finally{await stop(x);}
 });
 test('25 oversized requests and invalid paths rejected without leaking server internals',async()=>{
  await api('/auth/login',{method:'POST',raw:JSON.stringify({data:'a'.repeat(70000)}),expected:413});
@@ -212,14 +212,14 @@ test('62 recovery: generic responses, malformed token, delivery failure preserve
  try{
   const reg=await api('/auth/register',{method:'POST',at,data:alice,expected:201});
   const unknown=await api('/auth/forgot-password',{method:'POST',at,data:{email:'not-registered@example.test'}});assert.equal(sent.length,0);
-  const known=await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email}});assert.deepEqual(known.data,unknown.data);assert.equal(sent.length,1);
-  const token=sent[0].text.match(/#reset\/([a-f0-9]{64})/)[1];assert.ok(!JSON.stringify(x.db.read().resets).includes(token));
+  const known=await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email}});assert.equal(known.data.message,unknown.data.message);assert.equal(known.data.expiresIn,unknown.data.expiresIn);assert.match(known.data.challenge,/^[a-f0-9]{64}$/);assert.match(unknown.data.challenge,/^[a-f0-9]{64}$/);assert.equal(sent.length,1);
+  const challenge=known.data.challenge,code=sent[0].text.match(/code is: (\d{6})/)[1];assert.ok(!JSON.stringify(x.db.read().resets).includes(challenge));assert.equal(x.db.read().resets[0].hash.length,64);
   failed=true;await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email}});assert.equal(x.db.read().resets.length,1);
   await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email}});
   await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email},expected:429});
   await api('/auth/reset-password',{method:'POST',at,data:{token:'z'.repeat(64),password:pwd},expected:400});
-  await api('/auth/reset-password',{method:'POST',at,data:{token,password:'weak'},expected:400});
-  await api('/auth/reset-password',{method:'POST',at,data:{token,password:'New-Password-Only-Test!'}});
+  await api('/auth/reset-password',{method:'POST',at,data:{challenge,code,password:'weak'},expected:400});
+  await api('/auth/reset-password',{method:'POST',at,data:{challenge,code,password:'New-Password-Only-Test!'}});
   assert.equal(x.db.read().resets.length,0);
   await api('/auth/profile',{at,session:reg.cookie,expected:401});
   await api('/auth/login',{method:'POST',at,data:{email:alice.email,password:'New-Password-Only-Test!'}});
