@@ -1,7 +1,7 @@
 'use strict';
 Object.assign(process.env,{NODE_ENV:'test',VERCEL:'0',SUPABASE_URL:'',SUPABASE_SECRET_KEY:'',OWNER_PASSWORD:'',PUBLIC_ORIGIN:'',COD_ENABLED:'true',STRIPE_SECRET_KEY:'',STRIPE_WEBHOOK_SECRET:'',GOOGLE_CLIENT_ID:'',GMAIL_USER:'',GMAIL_APP_PASSWORD:'',RESEND_API_KEY:'',RESET_FROM_EMAIL:'',APP_ENCRYPTION_KEY:'',TAX_RATE_BPS:'0'});
 const {test}=require('node:test'),assert=require('node:assert/strict'),http=require('node:http'),crypto=require('node:crypto');
-const {createApp}=require('../server'),{SupabaseStore,initialData}=require('../store'),{OWNER_EMAIL,initialOwner,roleChange}=require('../identity'),S=require('../security'),C=require('../commerce');
+const {createApp}=require('../server'),{SupabaseStore,initialData}=require('../store'),{OWNER_EMAIL,LEGACY_OWNER_EMAIL,correctOwnerEmail,initialOwner,roleChange}=require('../identity'),S=require('../security'),C=require('../commerce');
 const pw='Hosted-QA-Only-Strong-42!',newPw='New-QA-Only-Password-42!',secret=crypto.randomBytes(32).toString('hex');
 const origin='https://test-store.example',url='https://test-project.supabase.co',key='sb_secret_test_only_not_real';
 function mockDatabase(){
@@ -21,9 +21,9 @@ function mockDatabase(){
  }};
 }
 const settings=db=>({vercel:true,production:true,origin,dataFile:':memory:',ownerPassword:pw,encryptionKey:secret,supabaseUrl:url,supabaseKey:key,databaseFetch:db.fetch,cod:true});
-async function host(db){
+async function host(db,overrides={}){
  const {createHandler}=await import('../../../api/index.mjs');let app;
- const server=http.createServer(createHandler(()=>app=createApp(settings(db))));
+ const server=http.createServer(createHandler(()=>app=createApp({...settings(db),...overrides})));
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
  return {base,stop:async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));if(app)app.server.close();}};
 }
@@ -37,7 +37,7 @@ const register=(h,email)=>req(h,'/auth/register',{method:'POST',data:{name:'QA C
 const change=(h,session,id,role,password=pw,expected=200)=>req(h,'/auth/users/'+id+'/role',{method:'PUT',session,data:{role,password},expected});
 const customer='qa-customer@example.test',other='qa-other@example.test';
 test('31 unit: owner bootstrap hashes credentials, exact address, missing secret rejected',async()=>{
- const u=await initialOwner(pw);assert.equal(u.email,OWNER_EMAIL);assert.equal(OWNER_EMAIL,'sysedismail12570@gmail.com');assert.equal(u.role,'admin');assert.notEqual(u.passwordHash,pw);assert.ok(await S.checkPassword(pw,u.passwordHash));assert.ok(!await S.checkPassword('wrong',u.passwordHash));await assert.rejects(initialOwner(''),e=>e.status===503);assert.ok(!Object.hasOwn(S.publicUser(u),'passwordHash'));
+ const u=await initialOwner(pw);assert.equal(u.email,OWNER_EMAIL);assert.equal(OWNER_EMAIL,'syedismail12570@gmail.com');assert.equal(u.role,'admin');assert.notEqual(u.passwordHash,pw);assert.ok(await S.checkPassword(pw,u.passwordHash));assert.ok(!await S.checkPassword('wrong',u.passwordHash));await assert.rejects(initialOwner(''),e=>e.status===503);assert.ok(!Object.hasOwn(S.publicUser(u),'passwordHash'));
 });
 test('32 unit: roles enforce last admin, Google-only restriction, audit, session revocation, stale actor',async()=>{
  const owner=await initialOwner(pw),b={_id:'b',name:'B',email:customer,role:'customer',passwordHash:await S.hashPassword(pw)},g={_id:'g',name:'Google',email:other,role:'customer',googleId:'g'};
@@ -143,4 +143,16 @@ test('47 hosted system: admin stock write concurrency and retry share atomic sta
   const report=(await req(a,'/admin/reports?days=30',{session:staff.cookie})).data;assert.equal(report.revenue,0);assert.ok(report.totalUnits>=product.stock+6);
   assert.equal(db.initCount,1);assert.ok(db.conflicts>=1);
  }finally{await a.stop();await b.stop();}
+});
+
+test('Owner address correction preserves account identity, privileges, password, sessions are revoked, and collision is rejected',async()=>{
+ const owner=await initialOwner(pw,LEGACY_OWNER_EMAIL),d=initialData(owner);
+ d.sessions.push({userId:owner._id},{userId:'other'});d.resets.push({userId:owner._id});
+ const collision=structuredClone(d);collision.users.push({_id:'other',email:OWNER_EMAIL,role:'customer'});
+ assert.equal(correctOwnerEmail(collision),'conflict');assert.equal(collision.users[0].email,LEGACY_OWNER_EMAIL);
+ const demoted=structuredClone(d);demoted.users[0].role='customer';assert.equal(correctOwnerEmail(demoted),'corrected');assert.equal(demoted.users[0].role,'customer');
+ assert.equal(correctOwnerEmail(d),'corrected');assert.equal(d.users[0]._id,owner._id);assert.equal(d.users[0].role,'admin');assert.equal(d.users[0].passwordHash,owner.passwordHash);assert.equal(d.users[0].email,OWNER_EMAIL);assert.equal(d.sessions.length,1);assert.equal(d.resets.length,0);assert.equal(correctOwnerEmail(d),'not-needed');
+ const db=mockDatabase();const a=await host(db,{ownerEmail:LEGACY_OWNER_EMAIL});let b;
+ try{const old=await login(a,LEGACY_OWNER_EMAIL);assert.equal(old.data.role,'admin');const existingId=old.data._id;await a.stop();b=await host(db);const corrected=await login(b,OWNER_EMAIL);assert.equal(corrected.data._id,existingId);assert.equal(corrected.data.role,'admin');assert.equal(db.row.data.users.length,1);await login(b,LEGACY_OWNER_EMAIL,pw,401);await req(b,'/auth/profile',{session:old.cookie,expected:401});await req(b,'/auth/register',{method:'POST',data:{name:'Legacy typo',email:LEGACY_OWNER_EMAIL,password:pw},expected:409});}
+ finally{if(b)await b.stop();}
 });

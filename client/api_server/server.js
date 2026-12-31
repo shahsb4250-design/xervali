@@ -1,7 +1,7 @@
 'use strict';
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {Store,SupabaseStore}=require('./store'),{config}=require('./config');
-const {AsyncLocalStorage}=require('node:async_hooks'),{initialOwner,roleChange}=require('./identity');
+const {AsyncLocalStorage}=require('node:async_hooks'),{OWNER_EMAIL,LEGACY_OWNER_EMAIL,correctOwnerEmail,initialOwner,roleChange}=require('./identity');
 const S=require('./security'),C=require('./commerce'),I=require('./integrations'),A=require('./admin'),X=require('./advanced'),M=require('./media');
 const {fail,str,email,integer,cents,password,random,hash,hashPassword,checkPassword,publicUser,makeTotp,verifyTotp,verifyStripeSignature}=S;
 const {id,now,byId,quote,productInput,createOrder,cancel,markPaid}=C;
@@ -61,6 +61,14 @@ function createApp(overrides={}){
      await backend.update(d=>{if(!d.ownerInitialized&&!d.users.length){d.users.push(owner);d.ownerInitialized=true;}});
     }
    }
+   if(cfg.ownerEmail===OWNER_EMAIL){
+    const data=await backend.read();
+    if(data.ownerInitialized&&!data.ownerEmailCorrected&&data.users.some(u=>u.email===LEGACY_OWNER_EMAIL)){
+     const status=await backend.update(correctOwnerEmail);
+     if(status==='corrected')console.info('XERVALI administrator email correction completed; existing sessions revoked');
+     else if(status==='conflict')console.error('XERVALI administrator email correction needs manual resolution: destination account already exists');
+    }
+   }
   })().catch(e=>{initPromise=null;throw e;});
   return initPromise;
  }
@@ -86,7 +94,7 @@ function createApp(overrides={}){
  route('GET','/config',null,async ()=>({googleClientId:cfg.googleClientId||null,passwordRecovery:recoveryReady,aiGuide:!!(cfg.openaiKey&&cfg.openaiModel),cartReminders:recoveryReady,paymentMethods:[...(cfg.cod?['Cash on delivery']:[]),...(stripeReady?['Stripe']:[]),...((await db.read()).settings.transferInstructions?['Bank transfer','Easypaisa (manual)','JazzCash (manual)']:[])],currency:'USD',taxRateBps:cfg.taxBps}));
  route('POST','/auth/register',null,async ({b,res})=>{
   const e=email(b.email),name=str(b.name,'name',2,100),pw=await hashPassword(b.password);
-  if(e===cfg.ownerEmail)fail(409,'This address is reserved for the store owner.');
+  if(e===cfg.ownerEmail||(cfg.ownerEmail===OWNER_EMAIL&&e===LEGACY_OWNER_EMAIL))fail(409,'This address is reserved for the store owner.');
   const u=await db.update(d=>{if(d.users.some(u=>u.email===e))fail(409,'An account already exists for this email.');const u={_id:id(),email:e,name,passwordHash:pw,role:'customer',loyaltyPoints:0,wishlist:[],createdAt:now()};d.users.push(u);return u;});
   return [201,await login(res,u)];
  });
@@ -105,7 +113,7 @@ function createApp(overrides={}){
  });
  route('POST','/auth/google',null,async ({b,res,req})=>{
   const p=await I.googleCredential(b.credential,cfg.googleClientId,external);const e=email(p.email);
-  if(e===cfg.ownerEmail)fail(403,'Use password sign-in for this account.');
+  if(e===cfg.ownerEmail||(cfg.ownerEmail===OWNER_EMAIL&&e===LEGACY_OWNER_EMAIL))fail(403,'Use password sign-in for this account.');
   const u=await db.update(d=>{let u=d.users.find(u=>u.googleId===p.sub);if(u){if(u.role==='admin'||u.totpSecret)fail(403,'Use password and authenticator for this account.');return u;}if(d.users.some(u=>u.email===e))fail(409,'This email already has a password account. Sign in with your password.');u={_id:id(),name:str(p.name||e.split('@')[0],'name',1,100),email:e,googleId:p.sub,role:'customer',wishlist:[],loyaltyPoints:0,createdAt:now()};d.users.push(u);return u;});
   return login(res,u,req);
  });
@@ -135,16 +143,30 @@ function createApp(overrides={}){
   if(!recoveryReady)fail(503,'Password recovery email has not been configured.');
   const e=email(b.email);
   await limit('reset-ip:'+ip(req),10,15*60000);
+  const cooldownMs=cfg.recoveryResendMs??60000;
+  if(cooldownMs>0){try{await limit('reset-cooldown:'+e,1,cooldownMs);}catch(error){if(error.status===429)fail(429,'Please wait 60 seconds before requesting another recovery code.');throw error;}}
   await limit('reset-email:'+e,3,30*60000);
   const challenge=random(),challengeHash=hash(challenge),code=String(crypto.randomInt(0,1000000)).padStart(6,'0'),digest=recoveryDigest(challenge,code);
   const u=(await db.read()).users.find(u=>u.email===e&&u.passwordHash);
   if(u){
-   const saved=await db.update(d=>{const fresh=byId(d.users,u._id);if(!fresh||fresh.passwordHash!==u.passwordHash)return false;d.resets=d.resets.filter(r=>r.expires>Date.now());d.resets.push({kind:'otp',challengeHash,hash:digest,userId:u._id,attempts:0,expires:Date.now()+600000});return true;});
-   if(saved)try{await I.mailReset(cfg,e,code,external);}
-   catch{await db.update(d=>{d.resets=d.resets.filter(r=>r.challengeHash!==challengeHash);});}
+   const saved=await db.update(d=>{const fresh=byId(d.users,u._id);if(!fresh||fresh.passwordHash!==u.passwordHash)return false;d.resets=d.resets.filter(r=>r.expires>Date.now());d.resets.push({kind:'otp',challengeHash,hash:digest,userId:u._id,attempts:0,pending:true,createdAt:Date.now(),expires:Date.now()+600000});return true;});
+   if(saved){
+    let accepted=false;
+    try{await I.mailReset(cfg,e,code,external);accepted=true;}catch{}
+    await db.update(d=>{
+     const r=d.resets.find(x=>x.challengeHash===challengeHash);
+     if(!r)return;
+     // A failed send must not revoke a prior successfully sent code.
+     if(!accepted){d.resets=d.resets.filter(x=>x.challengeHash!==challengeHash);return;}
+     // Only the newest successful send remains valid, even if sends complete out of order.
+     if(d.resets.some(x=>x.userId===u._id&&!x.pending&&(x.createdAt||0)>r.createdAt)){d.resets=d.resets.filter(x=>x!==r);return;}
+     r.pending=false;r.expires=Date.now()+600000;
+     d.resets=d.resets.filter(x=>x.userId!==u._id||x===r||x.pending&&(x.createdAt||0)>r.createdAt);
+    });
+   }
   }
   // Same response for an unknown address or unavailable account; never confirm account existence.
-  return {challenge,expiresIn:600,message:'If your account is eligible, an email containing a six-digit code will be sent.'};
+  return {challenge,expiresIn:600,resendAfter:Math.ceil(cooldownMs/1000),message:'If your account is eligible, an email containing a six-digit code will be sent.'};
  });
  route('POST','/auth/reset-password',null,async ({b,req,res})=>{
   await limit('reset-submit:'+ip(req),10,15*60000);
@@ -156,7 +178,7 @@ function createApp(overrides={}){
    const pw=await hashPassword(b.password);
    // Return rather than throw inside the transaction so incorrect attempts persist, including on Supabase.
    const changed=await db.update(d=>{
-    const r=d.resets.find(x=>x.kind==='otp'&&x.challengeHash===challengeHash&&x.expires>Date.now()&&(x.attempts||0)<5);
+    const r=d.resets.find(x=>x.kind==='otp'&&!x.pending&&x.challengeHash===challengeHash&&x.expires>Date.now()&&(x.attempts||0)<5);
     if(!r)return false;
     if(!S.safeEqual(r.hash,digest)){r.attempts=(r.attempts||0)+1;return false;}
     const u=byId(d.users,r.userId);if(!u?.passwordHash)return false;

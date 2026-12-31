@@ -58,7 +58,7 @@ def run(base):
         visit(page,base,"admin");heading(page,"Access denied")
         admin=browser.new_context(viewport={"width":1440,"height":960});staff=admin.new_page()
         staff.on("pageerror",lambda error:errors.append(str(error)))
-        visit(staff,base,"login");fill(staff,"Email address","sysedismail12570@gmail.com");fill(staff,"Password",PASSWORD);staff.get_by_role("button",name="Sign in",exact=True).click();heading(staff,"Store management")
+        visit(staff,base,"login");fill(staff,"Email address","syedismail12570@gmail.com");fill(staff,"Password",PASSWORD);staff.get_by_role("button",name="Sign in",exact=True).click();heading(staff,"Store management")
         for route,text in [("products","Products"),("categories","Categories"),("coupons","Coupons"),("customers","Customers & staff"),("notifications","Notifications"),("chat","Concierge conversations"),("settings","Store settings")]:
             visit(staff,base,"admin/"+route);heading(staff,text)
         visit(staff,base,"admin/orders");fill(staff,"Tracking number","BROWSERTRACK");staff.get_by_role("button",name="Mark shipped").click();expect(staff.locator(".order-card")).to_contain_text("BROWSERTRACK")

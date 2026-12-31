@@ -2,7 +2,18 @@
 const {email,hashPassword,checkPassword,publicUser,fail,verifyTotp}=require('./security');
 const {id,now,byId}=require('./commerce');
 // This is the exact owner address requested. It is NOT a password or OAuth secret.
-const OWNER_EMAIL='sysedismail12570@gmail.com';
+const LEGACY_OWNER_EMAIL='sysedismail12570@gmail.com';
+const OWNER_EMAIL='syedismail12570@gmail.com';
+// One-time correction requested by the store owner. Never merge accounts or change privileges.
+function correctOwnerEmail(data){
+ if(!data.ownerInitialized||data.ownerEmailCorrected)return 'not-needed';
+ const old=data.users.find(u=>u.email===LEGACY_OWNER_EMAIL);if(!old)return 'not-needed';
+ if(data.users.some(u=>u.email===OWNER_EMAIL))return 'conflict';
+ old.email=OWNER_EMAIL;data.ownerEmailCorrected=true;
+ data.sessions=data.sessions.filter(x=>x.userId!==old._id);data.resets=data.resets.filter(x=>x.userId!==old._id);
+ return 'corrected';
+}
+
 async function initialOwner(password,ownerEmail=OWNER_EMAIL){
  const normalized=email(ownerEmail);
  if(typeof password!=='string'||password.length<12)fail(503,'Initial owner setup is incomplete. Configure OWNER_PASSWORD in your hosting environment.');
@@ -25,4 +36,4 @@ function roleChange(data,actorId,targetId,next,confirmedHash,code,unseal){
  data.roleHistory.unshift({_id:id(),actorId,targetId,actorEmail:actor.email,targetEmail:target.email,previousRole:previous,newRole:next,at:now()});
  return {user:publicUser(target),changed:true,self:actorId===targetId};
 }
-module.exports={OWNER_EMAIL,initialOwner,roleChange};
+module.exports={OWNER_EMAIL,LEGACY_OWNER_EMAIL,correctOwnerEmail,initialOwner,roleChange};

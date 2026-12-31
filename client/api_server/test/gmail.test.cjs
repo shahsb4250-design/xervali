@@ -27,7 +27,7 @@ test('Gmail sends reset and cart emails over TLS, closes transport, honors SMTP 
 test('Gmail-backed recovery API enables recovery, sends a single-use link and revokes prior sessions',async()=>{
  Object.assign(process.env,{NODE_ENV:'test',VERCEL:'0',SUPABASE_URL:'',SUPABASE_SECRET_KEY:'',OWNER_PASSWORD:'',PUBLIC_ORIGIN:'',GMAIL_USER:'',GMAIL_APP_PASSWORD:'',RESEND_API_KEY:'',RESET_FROM_EMAIL:'',APP_ENCRYPTION_KEY:''});
  const {createApp}=require('../server');let sent;
- const app=createApp({dataFile:':memory:',origin:'https://store.example.test',gmailUser:'store@gmail.com',gmailAppPassword:cfg.gmailAppPassword,gmailTransportFactory:()=>({sendMail:async m=>{sent=m;return {accepted:[m.to.address],rejected:[]};},close(){}})});
+ const app=createApp({dataFile:':memory:',recoveryResendMs:0,origin:'https://store.example.test',gmailUser:'store@gmail.com',gmailAppPassword:cfg.gmailAppPassword,gmailTransportFactory:()=>({sendMail:async m=>{sent=m;return {accepted:[m.to.address],rejected:[]};},close(){}})});
  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
  const base='http://127.0.0.1:'+app.server.address().port+'/api';
  const post=(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-Xervali-Request':'1'},body:JSON.stringify(body)});
@@ -56,7 +56,7 @@ test('SMTP retries on a pre-delivery connection failure only and requires STARTT
 });
 test('OTP wrong-code attempts are durable, expired and superseded credentials cannot reset passwords',async()=>{
  const {createApp}=require('../server');let sent;
- const app=createApp({dataFile:':memory:',origin:'https://store.example.test',gmailUser:'store@gmail.com',gmailAppPassword:cfg.gmailAppPassword,gmailTransportFactory:()=>({sendMail:async m=>{sent=m;return {accepted:[m.to.address],rejected:[]};},close(){}})});
+ const app=createApp({dataFile:':memory:',recoveryResendMs:0,origin:'https://store.example.test',gmailUser:'store@gmail.com',gmailAppPassword:cfg.gmailAppPassword,gmailTransportFactory:()=>({sendMail:async m=>{sent=m;return {accepted:[m.to.address],rejected:[]};},close(){}})});
  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
  const base='http://127.0.0.1:'+app.server.address().port+'/api';
  const post=(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-Xervali-Request':'1'},body:JSON.stringify(body)});
@@ -73,5 +73,26 @@ test('OTP wrong-code attempts are durable, expired and superseded credentials ca
   const c=await request();assert.equal((await post('/auth/reset-password',{challenge:c.challenge,code:c.code,password:next})).status,200);
   assert.equal(app.db.read().resets.length,0);
   assert.equal((await post('/auth/login',{email,password:next})).status,200);
+ }finally{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));}
+});
+test('Recovery cooldown blocks repeat sends and successful resend retires earlier codes',async()=>{
+ const {createApp}=require('../server');let sent=[],failSend=false;
+ const app=createApp({dataFile:':memory:',recoveryResendMs:200,origin:'https://store.example.test',gmailUser:'store@gmail.com',gmailAppPassword:cfg.gmailAppPassword,gmailTransportFactory:()=>({sendMail:async m=>{if(failSend)throw Object.assign(Error(),{code:'EAUTH'});sent.push(m);return {accepted:[m.to.address],rejected:[]};},close(){}})});
+ await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.server.address().port+'/api';
+ const post=(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-Xervali-Request':'1'},body:JSON.stringify(body)});
+ const email='resend@example.test',password='Original-Password-123!',next='New-Password-123!';
+ try{
+  assert.equal((await post('/auth/register',{name:'Resend buyer',email,password})).status,201);
+  const a=await (await post('/auth/forgot-password',{email})).json(),ac=sent[0].text.match(/code is: (\d{6})/)[1];
+  assert.equal((await post('/auth/forgot-password',{email})).status,429);assert.equal(sent.length,1);
+  await new Promise(r=>setTimeout(r,250));
+  const b=await (await post('/auth/forgot-password',{email})).json(),bc=sent[1].text.match(/code is: (\d{6})/)[1];
+  assert.equal(app.db.read().resets.length,1);assert.equal(app.db.read().resets[0].pending,false);
+  assert.equal((await post('/auth/reset-password',{challenge:a.challenge,code:ac,password:next})).status,400);
+  await new Promise(r=>setTimeout(r,250));failSend=true;
+  assert.equal((await post('/auth/forgot-password',{email})).status,200);assert.equal(app.db.read().resets.length,1);
+  assert.equal((await post('/auth/reset-password',{challenge:b.challenge,code:bc,password:next})).status,200);
+  await new Promise(r=>setTimeout(r,250));assert.equal((await post('/auth/forgot-password',{email})).status,429);
  }finally{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));}
 });

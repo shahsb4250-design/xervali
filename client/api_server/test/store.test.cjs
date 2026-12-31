@@ -208,7 +208,7 @@ test('30 owner Google client ID default reaches API; GIS headers and explicit di
 });
 test('62 recovery: generic responses, malformed token, delivery failure preserves previous valid link, throttling and session revocation',async()=>{
  let sent=[],failed=false;
- const {app:x,base:at}=await start({origin:'https://store.example.test',resendKey:'test-key',resetFrom:'qa@example.test',fetch:async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');const mail=JSON.parse(opts.body);if(failed)return new Response('unavailable',{status:503});sent.push(mail);return Response.json({id:'email-test'});}});
+ const {app:x,base:at}=await start({origin:'https://store.example.test',resendKey:'test-key',resetFrom:'qa@example.test',recoveryResendMs:0,fetch:async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');const mail=JSON.parse(opts.body);if(failed)return new Response('unavailable',{status:503});sent.push(mail);return Response.json({id:'email-test'});}});
  try{
   const reg=await api('/auth/register',{method:'POST',at,data:alice,expected:201});
   const unknown=await api('/auth/forgot-password',{method:'POST',at,data:{email:'not-registered@example.test'}});assert.equal(sent.length,0);
