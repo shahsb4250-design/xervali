@@ -66,7 +66,7 @@ function createApp(overrides={}){
  }
  const seal=v=>S.encryptSecret(v,secretKey),unseal=v=>S.decryptSecret(v,secretKey);
  const stripeReady=!!(cfg.stripeKey&&cfg.stripeWebhook&&cfg.origin);
- const recoveryReady=!!(cfg.resendKey&&cfg.resetFrom&&cfg.origin);
+ const recoveryReady=!!I.mailProvider(cfg);
  const external=cfg.fetch||fetch;
  const routes=[];
  function route(method,pattern,auth,fn){routes.push({method,pattern:new RegExp('^/api'+pattern+'$'),auth,fn});}

@@ -1,5 +1,5 @@
 'use strict';
-Object.assign(process.env,{NODE_ENV:'test',VERCEL:'0',SUPABASE_URL:'',SUPABASE_SECRET_KEY:'',OWNER_PASSWORD:'',PUBLIC_ORIGIN:'',COD_ENABLED:'true',STRIPE_SECRET_KEY:'',STRIPE_WEBHOOK_SECRET:'',GOOGLE_CLIENT_ID:'',RESEND_API_KEY:'',RESET_FROM_EMAIL:'',APP_ENCRYPTION_KEY:'',TAX_RATE_BPS:'0'});
+Object.assign(process.env,{NODE_ENV:'test',VERCEL:'0',SUPABASE_URL:'',SUPABASE_SECRET_KEY:'',OWNER_PASSWORD:'',PUBLIC_ORIGIN:'',COD_ENABLED:'true',STRIPE_SECRET_KEY:'',STRIPE_WEBHOOK_SECRET:'',GOOGLE_CLIENT_ID:'',GMAIL_USER:'',GMAIL_APP_PASSWORD:'',RESEND_API_KEY:'',RESET_FROM_EMAIL:'',APP_ENCRYPTION_KEY:'',TAX_RATE_BPS:'0'});
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 const A=require('../admin'),S=require('../security'),C=require('../commerce'),{initialData}=require('../store'),{createApp}=require('../server');
 const password='Upgrade-QA-Only-Password-42!',admin={_id:'upgrade-admin',email:'admin@upgrade.test',name:'QA Admin',role:'admin',loyaltyPoints:0,wishlist:[],createdAt:C.now()};

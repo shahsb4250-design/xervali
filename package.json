@@ -12,5 +12,8 @@
     "test": "node --test client/api_server/test/*.test.cjs",
     "admin": "node client/api_server/create-admin.js",
     "pretest": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "nodemailer": "^11.4.1"
   }
 }
