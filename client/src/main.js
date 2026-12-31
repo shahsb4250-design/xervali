@@ -145,8 +145,15 @@ async function adminPage(section='overview',params=new URLSearchParams()){
  return '<div class="admin-heading"><div><span class="eyebrow">Xervali Studio</span><h1>Store management</h1></div><p>Signed in as '+e(state.user.name)+'</p></div><div class="admin-shell"><nav class="sidebar" aria-label="Store management"><span class="sidebar-label">WORKSPACE</span>'+adminSections.filter(([r])=>canSection(r)).map(([r,l])=>link(l,'admin/'+r,r===section?'active':'')).join('')+'<a href="#security">Account security</a><a href="#home">View storefront</a></nav><section class="ops-content"><form class="admin-global-search '+(Array.isArray(state.user.staffPermissions)?'hide':'')+'" data-form="admin-search">'+field('Search your store','q',{value:section==='search'?params.get('q')||'':'',placeholder:'Products, orders, customers, coupons',extra:'maxlength="100"'})+button('Search','','','small')+'</form>'+view+'</section></div>';
 }
 async function refreshGlobal(){const [config,products,categories,settings]=await Promise.all([api('/config'),api('/products'),api('/categories'),api('/settings')]);Object.assign(state,{config,products,categories,settings});try{state.user=await api('/auth/profile');state.wishlist=(await api('/wishlist')).map(p=>p._id);const cart=await api('/cart/saved');recoveryOptIn=cart.recovery===true;}catch(err){if(err.status!==401)throw err;state.user=null;state.wishlist=[];recoveryOptIn=false;}}
-async function render(){const ticket=++renderId;const hash=current(),[pathname,query='']=hash.split('?');const [page,param]=pathname.split('/');state.route=hash;
+async function render(){const ticket=++renderId;const hash=current(),[pathname,query='']=hash.split('?');const [page,param]=pathname.split('/'),previousRoute=state.route;state.route=hash;
  try{
+  // An already-open customer tab must pick up freshly published banners and products
+  // on navigation, without waiting for a full browser reload. Carousel and filter
+  // re-renders on an unchanged route should not make redundant requests.
+  if(previousRoute&&previousRoute!==hash&&['home','shop','about'].includes(page)){
+   const [settings,categories,products]=await Promise.all([api('/settings'),api('/categories'),api('/products')]);
+   if(ticket!==renderId)return;Object.assign(state,{settings,categories,products});
+  }
   let content,wide=false;
   if(page==='home'){content=home();wide=true;}
   else if(page==='main'){go('home');return;}

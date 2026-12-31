@@ -121,3 +121,8 @@ test('63 account menu, accessible sign-in and register tabs, recovery availabili
  assert.match(await h.nav('reset/'+'a'.repeat(64)),/Confirm password/);
  assert.match(await h.form('reset',{password:pass,confirmPassword:'wrong'}),/Passwords do not match/);
 });
+test('65 existing customer tab fetches newly published banner and catalog on storefront navigation',async()=>{
+ const h=makeHarness();await h.ready;await h.nav('shop');
+ app.db.update(d=>{d.settings.banners||={};d.settings.banners.hero1={enabled:true,title:'New customer-facing banner',image:'/images/prod_3.webp',label:'QA campaign',description:'Updated while guest page was open',cta:'Shop',href:'shop'};});
+ const v=await h.nav('home');assert.match(v,/New customer-facing banner/);assert.match(v,/prod_3\.webp/);
+});

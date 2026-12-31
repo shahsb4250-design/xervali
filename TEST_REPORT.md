@@ -2,11 +2,11 @@
 Date: 31 December 2026
 
 ## Release validation
-- **64 automated tests passed, 0 failed, 0 skipped**; production build and dependency install passed.
-- All 61 previous tests retained. New groups cover recovery throttling, token hashing, delivery failure and session revocation; guest and signed-in account navigation and password confirmation; and content staff media upload permissions.
+- **65 automated tests passed, 0 failed, 0 skipped**; production build and dependency install passed.
+- All 61 previous tests retained. New groups cover recovery throttling, token hashing, delivery failure and session revocation; guest and signed-in account navigation and password confirmation; and content staff media upload permissions; refreshed storefront settings in an already-open customer tab.
 - Live pre-release check verified the Google Identity Services button renders with the configured client ID. Email recovery was not configured at that time.
-- The GitHub workflow runs local Chromium browser QA and public live smoke tests at 1440, 768, 390 and 360 pixel widths. Results are separate from the 64 local tests; consult GitHub Actions after deployment.
-- Live read-only Chromium guest checks passed at all four viewport sizes. The local browser job exposed a reduced-motion quick-preview positioning bug; base CSS centering was fixed and the test now checks the dialog bounds at each size. Full authenticated local browser job requires rerun.
+- The GitHub workflow runs local Chromium browser QA and public live smoke tests at 1440, 768, 390 and 360 pixel widths. Results are separate from the 65 local tests; consult GitHub Actions after deployment.
+- Live read-only Chromium guest checks passed at all four viewport sizes. The local browser job exposed a reduced-motion quick-preview positioning bug; base CSS centering was fixed and the test now checks the dialog bounds at each size. The next run confirmed responsive quick-view and reached the banner publication stage after successful device-image upload and all admin views. It caught stale banners in an already-open customer tab; storefront navigation now refreshes public settings and catalog. The latest browser job must verify the fix.
 - Authenticated production Google sign-in, actual Supabase uploads/banner publishing, and live password-reset email delivery require authorized sign-in and configured provider credentials. No claim is made that these operations have passed on production yet. The previous mock/local tests cover the server paths; actual production data must not be altered without controlled test scope.
 
 ## Prior release coverage (retained)

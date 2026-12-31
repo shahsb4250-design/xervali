@@ -124,6 +124,8 @@ def check_local(page,base,browser):
     expect(form.locator('.media-status')).to_contain_text('Uploaded',timeout=30000)
     banner_url=form.locator('input[data-media-url]').input_value();assert staff.request.get(base+banner_url).ok
     form.get_by_role('button',name='Save banner').click();expect(staff.locator('#toast')).to_contain_text('Banner published',timeout=30000)
+    assert staff.request.get(base+'/api/settings').json()['banners']['hero1']['title']=='Browser QA banner headline'
+    print('All admin views, product image upload and reordering, banner upload/save verified; checking customer refresh',flush=True)
     visit(page,base,'home','Browser QA banner headline')
     expect(page.locator('.hero-photo')).to_have_attribute('src',banner_url)
     for size in SIZES:setsize(page,size);width(page)
@@ -142,7 +144,7 @@ def run(base,live=False):
             deadline=time.monotonic()+240
             while True:
                 page.goto(base,wait_until='domcontentloaded')
-                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text():break
+                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'previousRoute!==hash' in page.request.get(base+'/src/main.js').text():break
                 if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
                 time.sleep(8)
             assert page.request.get(base+'/api/health').json()['status']=='online'
