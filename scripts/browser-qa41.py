@@ -61,6 +61,13 @@ def check_guest(page,base,live=False):
         # Product and shop state may be merchant-customized, so don't hardcode titles on production.
         visit(page,base,'shop','The collection');width(page)
         expect(page.locator('.product-card').first).to_be_visible()
+        page.locator('.product-card').first.get_by_role('button',name='Quick view').click()
+        dialog=page.get_by_role('dialog',name='Product preview')
+        expect(dialog).to_be_visible()
+        box=dialog.bounding_box()
+        assert box and box['x']>=-1 and box['y']>=-1 and box['x']+box['width']<=size[0]+1 and box['y']+box['height']<=size[1]+1, f'Preview outside viewport: {box}'
+        dialog.get_by_role('button',name='Close').click()
+        expect(dialog).not_to_be_visible()
         p=products[0];visit(page,base,'product/'+p['_id'],re.escape(p['name']));width(page)
         visit(page,base,'guide','Find your match|Shopping guide|Find your');width(page)
         visit(page,base,'admin','Please sign in');width(page)
@@ -135,7 +142,7 @@ def run(base,live=False):
             deadline=time.monotonic()+240
             while True:
                 page.goto(base,wait_until='domcontentloaded')
-                if page.locator('meta[name=xervali-release][content="4.1.0"]').count():break
+                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text():break
                 if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
                 time.sleep(8)
             assert page.request.get(base+'/api/health').json()['status']=='online'
