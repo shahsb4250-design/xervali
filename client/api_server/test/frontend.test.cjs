@@ -7,18 +7,20 @@ const {test,before,after}=require('node:test'),assert=require('node:assert/stric
 const {createApp}=require('../server'),S=require('../security'),C=require('../commerce');
 const pass='FrontendOnly-Test-42!';
 let app,base;
-before(async()=>{app=createApp({dataFile:':memory:'});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port;const pw=await S.hashPassword(pass);app.db.update(d=>d.users.push({_id:'frontadmin',name:'Frontend Owner',email:'owner@front.test',role:'admin',passwordHash:pw,loyaltyPoints:0,wishlist:[],createdAt:C.now()}));});
+const googleClientId='frontend-qa.apps.googleusercontent.com',googleKeys=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
+function googleToken(email){const head=Buffer.from(JSON.stringify({alg:'RS256',kid:'frontend-test'})).toString('base64url'),body=Buffer.from(JSON.stringify({aud:googleClientId,iss:'https://accounts.google.com',sub:'frontend-google-qa',email,email_verified:true,name:'Google Frontend Buyer',exp:Math.floor(Date.now()/1000)+600})).toString('base64url');return head+'.'+body+'.'+crypto.sign('RSA-SHA256',Buffer.from(head+'.'+body),googleKeys.privateKey).toString('base64url');}
+before(async()=>{app=createApp({dataFile:':memory:',googleClientId,fetch:async url=>{assert.equal(url,'https://www.googleapis.com/oauth2/v3/certs');return Response.json({keys:[{...googleKeys.publicKey.export({format:'jwk'}),kid:'frontend-test'}]});}});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port;const pw=await S.hashPassword(pass);app.db.update(d=>d.users.push({_id:'frontadmin',name:'Frontend Owner',email:'owner@front.test',role:'admin',passwordHash:pw,loyaltyPoints:0,wishlist:[],createdAt:C.now()}));});
 after(async()=>{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));});
 function makeHarness(){
- let session='',html='';
+ let session='',html='',googleCallback;
  const el=(props={})=>({textContent:'',className:'',classList:{add(){},remove(){}},focus(){},scrollIntoView(){},...props});
- const container=el();Object.defineProperty(container,'innerHTML',{get(){return html},set(v){html=v}});const toast=el(),msg=el(),serial=el(),bag=el(),storage=()=>{const m=new Map();return {getItem:k=>m.get(k)||null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
- const doc={title:'',querySelector(s){return ({'#app':container,'#toast':toast,'#totp-field':el(),'#serial-result':serial,'.bag-count':bag})[s]||null},addEventListener(){},hidden:false};
- const context=vm.createContext({document:doc,window:{addEventListener(){},scrollTo(){}},location:{hash:'#home',assign(url){this.redirect=url}},localStorage:storage(),sessionStorage:storage(),crypto:crypto.webcrypto,TextEncoder,URLSearchParams,Intl,Date,URL,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,confirm:()=>true,FormData:class {constructor(f){this.values=f.values} *[Symbol.iterator](){yield* Object.entries(this.values)}},fetch:async(url,opts={})=>{const headers={...opts.headers};if(session)headers.Cookie=session;const response=await fetch(base+url,{...opts,headers});const cookie=response.headers.get('set-cookie');if(cookie)session=cookie.split(';')[0];return response;},console,encodeURIComponent,decodeURIComponent,HTMLImageElement:class{}});
+ const container=el();Object.defineProperty(container,'innerHTML',{get(){return html},set(v){html=v}});const toast=el(),msg=el(),serial=el(),bag=el(),cart=el(),googleTarget=el({isConnected:true,clientWidth:320}),storage=()=>{const m=new Map();return {getItem:k=>m.get(k)||null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}};
+ const doc={title:'',querySelector(s){return ({'#app':container,'#toast':toast,'#totp-field':el(),'#serial-result':serial,'.bag-count':bag,'.cart-count':cart,'#google-signin':html.includes('id="google-signin"')?googleTarget:null})[s]||null},addEventListener(){},hidden:false};
+ const context=vm.createContext({document:doc,window:{addEventListener(){},scrollTo(){},google:{accounts:{id:{initialize(options){googleCallback=options.callback;},renderButton(){}}}}},location:{hash:'#home',assign(url){this.redirect=url}},localStorage:storage(),sessionStorage:storage(),crypto:crypto.webcrypto,TextEncoder,URLSearchParams,Intl,Date,URL,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,confirm:()=>true,FormData:class {constructor(f){this.values=f.values} *[Symbol.iterator](){yield* Object.entries(this.values)}},fetch:async(url,opts={})=>{const headers={...opts.headers};if(session)headers.Cookie=session;const response=await fetch(base+url,{...opts,headers});const cookie=response.headers.get('set-cookie');if(cookie)session=cookie.split(';')[0];return response;},console,encodeURIComponent,decodeURIComponent,HTMLImageElement:class{}});
  const source=fs.readFileSync(path.resolve(__dirname,'../../src/main.js'),'utf8').replace('refreshGlobal().then(render).catch','globalThis.__ready=refreshGlobal().then(render).catch');
  vm.runInContext(source+'\nglobalThis.__test={state,render,refreshGlobal,runForm,action,card,checkoutKey};',context);
  const t=context.__test;
- return {context,t,ready:context.__ready,view:()=>html,session:()=>session,msg,serial,toast,bag,async nav(hash){context.location.hash='#'+hash;await t.render();return html;},async form(type,values={},id=''){msg.textContent='';const f={dataset:{form:type,id},values,querySelector(s){return s==='[data-error]'?msg:s.includes('button')?el():null;},closest:()=>null};await t.runForm(f);return msg.textContent;},async click(action,id=''){await t.action({dataset:{action,id},disabled:false});}};
+ return {context,t,ready:context.__ready,view:()=>html,session:()=>session,msg,serial,toast,bag,cart,async googleLogin(credential){await googleCallback({credential});},async nav(hash){context.location.hash='#'+hash;await t.render();return html;},async form(type,values={},id=''){msg.textContent='';const f={dataset:{form:type,id},values,querySelector(s){return s==='[data-error]'?msg:s.includes('button')?el():null;},closest:()=>null};await t.runForm(f);return msg.textContent;},async click(action,id=''){await t.action({dataset:{action,id},disabled:false});}};
 }
 test('22 storefront JS loads and renders all public views against actual API',async()=>{
  const h=makeHarness();await h.ready;assert.match(h.view(),/Objects of<br>distinction/);assert.match(h.view(),/hero\.webp/);assert.equal((h.view().match(/class="product-card"/g)||[]).length,4);
@@ -126,4 +128,21 @@ test('65 existing customer tab fetches newly published banner and catalog on sto
  const h=makeHarness();await h.ready;await h.nav('shop');
  app.db.update(d=>{d.settings.banners||={};d.settings.banners.hero1={enabled:true,title:'New customer-facing banner',image:'/images/prod_3.webp',label:'QA campaign',description:'Updated while guest page was open',cta:'Shop',href:'shop'};});
  const v=await h.nav('home');assert.match(v,/New customer-facing banner/);assert.match(v,/prod_3\.webp/);
+});
+
+test('Customer sign-in stays in storefront, shows success toast and persistent cart; Google callback shares behavior',async()=>{
+ const h=makeHarness();await h.ready;
+ assert.match(h.view(),/class="floating-cart" href="#bag"/);
+ await h.nav('register');const email='navbar-customer@front.test';assert.equal(await h.form('register',{name:'Cart Buyer',email,password:pass}),'');
+ assert.equal(h.context.location.hash,'#home');assert.match(h.toast.textContent,/Account created successfully/);await h.nav('home');assert.doesNotMatch(h.view(),/class="account-cards"/);
+ await h.click('logout');await h.nav('login');
+ assert.match(await h.form('login',{email,password:'wrong-password'}),/Invalid email or password/);assert.notEqual(h.toast.textContent,'Successfully logged in!');
+ assert.equal(await h.form('login',{email,password:pass}),'');assert.equal(h.context.location.hash,'#home');assert.equal(h.toast.textContent,'Successfully logged in!');
+ await h.nav('shop');await h.click('quick-add','prod_1');assert.equal(h.bag.textContent,1);assert.equal(h.cart.textContent,1);
+ assert.match(await h.nav('shop'),/class="cart-count">1<\/span>/);
+ assert.match(await h.nav('account'),/Hello, Cart/);assert.match(h.view(),/class="floating-cart"/);
+ await h.click('logout');await h.nav('login');await h.googleLogin(googleToken('google-customer@front.test'));assert.equal(h.t.state.user.role,'customer');assert.equal(h.context.location.hash,'#home');assert.equal(h.toast.textContent,'Successfully logged in!');
+ assert.match(await h.nav('home'),/class="cart-count">1<\/span>/);assert.doesNotMatch(h.view(),/class="account-cards"/);
+ await h.click('logout');await h.nav('login');await h.form('login',{email:'customer@front.test',password:pass});assert.equal(h.context.location.hash,'#admin');assert.equal(h.toast.textContent,'Successfully logged in!');
+ assert.doesNotMatch(await h.nav('admin'),/class="floating-cart"/);
 });

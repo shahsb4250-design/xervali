@@ -45,7 +45,7 @@ def run(base):
         fill(page,"Promo code","WELCOME10");page.get_by_role("button",name="Apply",exact=True).click();expect(page.locator(".summary")).to_contain_text("$2,250.00")
         visit(page,base,"register");heading(page,"Create an account")
         fill(page,"Full name","Browser Customer");fill(page,"Email address","customer@browser.test");fill(page,"Password",PASSWORD)
-        page.get_by_role("button",name="Create account").click();heading(page,"Hello, Browser")
+        page.locator("input[name=confirmPassword]").fill(PASSWORD);page.get_by_role("button",name="Create account").click();expect(page.locator(".store-home")).to_be_visible();expect(page.locator("#toast")).to_contain_text("Account created successfully")
         visit(page,base,"product/prod_1");page.get_by_role("button",name="Save to wishlist",exact=True).click()
         visit(page,base,"wishlist");expect(page.locator(".product-card")).to_have_count(1)
         # Coupon is intentionally re-applied after full-page navigation.

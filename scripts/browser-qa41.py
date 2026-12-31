@@ -58,6 +58,10 @@ def check_guest(page,base,live=False):
         width(page)
         visit(page,base,'reset/invalid','Reset link is invalid');width(page)
         visit(page,base,'home','.+');width(page)
+        cart=page.locator('.floating-cart');expect(cart).to_be_visible()
+        page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+        box=cart.bounding_box();assert box and box['y']>=0 and box['x']+box['width']<=size[0]+1 and box['y']+box['height']<=size[1]+1
+        page.evaluate('window.scrollTo(0, 0)')
         # Product and shop state may be merchant-customized, so don't hardcode titles on production.
         visit(page,base,'shop','The collection');width(page)
         expect(page.locator('.product-card').first).to_be_visible()
@@ -79,7 +83,27 @@ def check_local(page,base,browser):
         form.locator('[name='+n+']').fill(v)
     form.get_by_role('button',name='Create account',exact=True).click()
     expect(form.get_by_role('alert')).to_contain_text('Passwords do not match')
-    form.locator('[name=confirmPassword]').fill(PASSWORD);form.get_by_role('button',name='Create account',exact=True).click();heading(page,'Hello, Browser')
+    form.locator('[name=confirmPassword]').fill(PASSWORD);form.get_by_role('button',name='Create account',exact=True).click();expect(page.locator('.store-home')).to_be_visible()
+    expect(page.locator('#toast')).to_contain_text('Account created successfully')
+    page.locator('.account-menu summary').click();page.locator('.account-popover').get_by_role('button',name='Sign out').click()
+    for size in [SIZES[0],SIZES[2],SIZES[3]]:
+        setsize(page,size);visit(page,base,'login','Welcome back')
+        page.locator('[name=email]').fill('browser-customer@example.test')
+        page.locator('[name=password]').fill(PASSWORD)
+        page.locator('[data-form=login]').get_by_role('button',name='Sign in',exact=True).click()
+        expect(page.locator('.store-home')).to_be_visible();expect(page.locator('#toast')).to_have_text('Successfully logged in!')
+        expect(page.locator('.account-cards')).to_have_count(0)
+        cart=page.locator('.floating-cart');expect(cart).to_be_visible();expect(cart.locator('.cart-count')).to_have_text('0')
+        page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+        box=cart.bounding_box();toast=page.locator('#toast').bounding_box()
+        assert box and box['y']>=0 and box['x']+box['width']<=size[0] and box['y']+box['height']<=size[1]
+        assert toast and toast['y']+toast['height']<=box['y'], 'Toast overlaps cart'
+        cart.click();heading(page,'Your shopping bag|Your bag');width(page)
+        page.locator('.account-menu summary').click();page.locator('.account-popover').get_by_role('button',name='Sign out').click()
+    visit(page,base,'login','Welcome back')
+    page.locator('[name=email]').fill('browser-customer@example.test');page.locator('[name=password]').fill(PASSWORD)
+    page.locator('[data-form=login]').get_by_role('button',name='Sign in',exact=True).click();expect(page.locator('.store-home')).to_be_visible()
+    page.locator('.account-menu summary').click();page.locator('.account-popover').get_by_role('link',name='Account overview').click();heading(page,'Hello, Browser')
     expect(page.locator('.account-cards')).to_be_visible()
     for route,label in [('orders','Your orders'),('wishlist','Your wishlist'),('concierge','Personal concierge'),('security','Account security'),('support','Support tickets'),('tools','My shopping tools')]:
         visit(page,base,route,label)
@@ -89,6 +113,7 @@ def check_local(page,base,browser):
     page.get_by_role('dialog',name='Product preview').get_by_role('button',name='Add to bag').click()
     expect(page.get_by_role('dialog',name='Shopping bag')).to_be_visible()
     page.get_by_role('dialog',name='Shopping bag').get_by_role('button',name='Close').click()
+    expect(page.locator('.floating-cart .cart-count')).to_have_text('1')
     page.locator('.product-card').first.get_by_role('button',name='Compare',exact=True).click()
     page.get_by_role('link',name='Compare (1)',exact=True).click();heading(page,'Compare your favourites');width(page)
     visit(page,base,'bag','Your shopping bag');page.locator('input[name=code]').fill('WELCOME10')
@@ -135,7 +160,7 @@ def check_local(page,base,browser):
     print('Local registration, checkout, all 19 admin views, real multi-image uploads/reordering and customer banner publication: passed',flush=True)
 def run(base,live=False):
     with sync_playwright() as p:
-        browser=p.chromium.launch(headless=True)
+        browser=p.chromium.launch(headless=True,**({'executable_path':os.environ['PW_CHROMIUM_EXECUTABLE']} if os.environ.get('PW_CHROMIUM_EXECUTABLE') else {}))
         context=browser.new_context(viewport={'width':1440,'height':900},reduced_motion='reduce')
         page=context.new_page();errors=[]
         page.on('pageerror',lambda error:errors.append(str(error)))
@@ -144,7 +169,7 @@ def run(base,live=False):
             deadline=time.monotonic()+240
             while True:
                 page.goto(base,wait_until='domcontentloaded')
-                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'previousRoute!==hash' in page.request.get(base+'/src/main.js').text():break
+                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'finishAuthentication' in page.request.get(base+'/src/main.js').text():break
                 if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
                 time.sleep(8)
             assert page.request.get(base+'/api/health').json()['status']=='online'
