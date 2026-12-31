@@ -81,7 +81,7 @@ The CLI may require a Vercel login. The build generates the static storefront in
 ### 4. Verify the live environment
 Visit your deployed URL followed by `/api/health`. It should return JSON with status online and database PostgreSQL (Supabase). If it returns 503, check the SQL migration, server environment variables and Vercel function logs before accepting orders.
 
-Sign in at `/#login` with the exact email **sysedismail12570@gmail.com** (verify the spelling matches your real address) and the OWNER_PASSWORD you set. On a fresh database only this account is created as admin. The password is securely hashed; the application will never expose it. Enable two-factor authentication under Account → Security. Change the bootstrap password using that page if necessary.
+Sign in at `/#login` with the exact email **the configured owner email** (verify the spelling matches your real address) and the OWNER_PASSWORD you set. On a fresh database only this account is created as admin. The password is securely hashed; the application will never expose it. Enable two-factor authentication under Account → Security. Change the bootstrap password using that page if necessary.
 
 ## Staff access management
 - Public email/password registration and verified Google sign-in create **customers**, never admins.
@@ -126,3 +126,15 @@ See TEST_REPORT.md and TEST_RESULTS.txt for the exact validation outcome. Provid
 
 ## Operational limits
 This small-store architecture stores application state in a database JSON record and uses optimistic version checks for atomic updates, with independent shared rate-limit records. It preserves consistency across concurrent serverless instances but is not an enterprise-scale database design; high-volume stores should migrate to normalized tables and independently benchmark load. Use provider backups, review laws and policies, and perform independent security assessment before accepting real payments. No application can be guaranteed free of every possible bug or vulnerability.
+
+### 4.1 account, Google sign-in, password recovery and QA
+
+The account icon opens a keyboard-accessible menu: sign in, register, orders, wishlist, shopping tools, concierge, support, account security, forgot password and (only for administrators) Admin Studio. Guest and authenticated account overview pages offer matching navigation tiles.
+
+The redesigned login and registration screens render Google's official Identity Services button (not a simulated sign-in). Existing password and privileged accounts still require password sign-in; Google-only customer accounts use Google Account recovery. Google sign-in must use the exact authorized JavaScript origin in the Google Cloud Console.
+
+**Email recovery:** in the existing Vercel project, add the sensitive server-only `RESEND_API_KEY` (sending permission) and `RESET_FROM_EMAIL` (verified sender such as `XERVALI <accounts@your-domain>`). Keep the existing exact HTTPS `PUBLIC_ORIGIN`, then deploy. The Forgot password link is always visible; the form explicitly indicates when delivery is not configured. When enabled, the server creates a 30-minute hashed, single-use token, rate-limits requests, does not reveal account existence in message text, and invalidates all previous links and sessions after a successful reset. If delivery fails, an earlier valid link remains usable. No password is sent via email.
+
+Automated browser QA (desktop 1440, tablet 768, mobile 390 and 360) is defined in `scripts/browser-qa41.py` and the GitHub Validate workflow. The isolated local suite covers client sign-in/registration, account, ordering, all admin views, real image picking/compression/reordering and public banner publication. The live suite is intentionally read-only except browser-local controls; it validates the active release and public screens including Google's rendered button. It does not impersonate real customers, send real email, place real orders, or edit live banners. Authenticated Google/admin and real provider delivery require permitted test accounts/session and verified service configuration.
+
+Staff with content permission can now upload campaign images without obtaining product-management privileges. Staff with catalog permission retain product image uploads.

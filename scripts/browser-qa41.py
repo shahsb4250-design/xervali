@@ -1,0 +1,162 @@
+"""Full browser QA for XERVALI 4.1. Local writes use a disposable DB.
+--live read-only production smoke suite; does not create orders/accounts, upload or change settings.
+"""
+import argparse, os, re, socket, subprocess, tempfile, time, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+ROOT=Path(__file__).resolve().parents[1]
+PASSWORD='Browser-QA-Only-2026!'
+SIZES=[(1440,900),(768,1024),(390,844),(360,800)]
+def heading(page, pattern, timeout=30000):
+    expect(page.get_by_role('heading', name=re.compile(pattern,re.I)).first).to_be_visible(timeout=timeout)
+def visit(page, base, route, pattern):
+    page.goto(base.rstrip('/')+'/#'+route,wait_until='domcontentloaded')
+    heading(page,pattern)
+    expect(page.locator('main')).to_be_visible()
+    expect(page.get_by_role('heading',name='Unable to load this page')).to_have_count(0)
+def width(page):
+    viewport=page.viewport_size['width']
+    actual=page.evaluate('document.documentElement.scrollWidth')
+    assert actual<=viewport+2, f'Horizontal overflow {actual} > {viewport} at {page.url}'
+def setsize(page,size):
+    page.set_viewport_size({'width':size[0],'height':size[1]})
+def screenshot(page, label):
+    folder=ROOT/'test-artifacts';folder.mkdir(exist_ok=True)
+    page.screenshot(path=folder/(label+'.png'),full_page=True,animations='disabled')
+def check_guest(page,base,live=False):
+    cfg=page.request.get(base+'/api/config').json()
+    products=page.request.get(base+'/api/products').json()
+    assert products, 'No catalogue products available'
+    for size in SIZES:
+        setsize(page,size)
+        visit(page,base,'login','Welcome back')
+        expect(page.locator('.auth-shell')).to_be_visible()
+        page.locator('input[name=password]').fill('Testing-Visibility-Only')
+        page.get_by_role('button',name='Show password',exact=True).click()
+        expect(page.locator('input[name=password]')).to_have_attribute('type','text')
+        page.get_by_role('button',name='Hide password',exact=True).click()
+        expect(page.locator('input[name=password]')).to_have_attribute('type','password')
+        page.locator('input[name=password]').fill('')
+        if live and cfg.get('googleClientId'):
+            expect(page.locator('#google-signin iframe')).to_be_visible(timeout=30000)
+        width(page);screenshot(page,('live' if live else 'local')+'-login-'+str(size[0]))
+        page.locator('.account-menu summary').click()
+        expect(page.locator('.account-popover')).to_be_visible()
+        for label in ['Sign in','Create account','Your orders','Wishlist','Forgot password?']:
+            expect(page.locator('.account-popover').get_by_role('link',name=label,exact=True)).to_be_visible()
+        width(page)
+        page.keyboard.press('Escape')
+        expect(page.locator('.account-popover')).not_to_be_visible()
+        visit(page,base,'account','Your account');width(page)
+        visit(page,base,'register','Create an account')
+        expect(page.locator('input[name=confirmPassword]')).to_be_visible();width(page)
+        visit(page,base,'forgot','Forgot your password')
+        if cfg.get('passwordRecovery'):
+            expect(page.get_by_role('button',name='Send reset link')).to_be_visible()
+        else:
+            expect(page.get_by_text('Email recovery is temporarily unavailable.')).to_be_visible()
+        width(page)
+        visit(page,base,'reset/invalid','Reset link is invalid');width(page)
+        visit(page,base,'home','.+');width(page)
+        # Product and shop state may be merchant-customized, so don't hardcode titles on production.
+        visit(page,base,'shop','The collection');width(page)
+        expect(page.locator('.product-card').first).to_be_visible()
+        p=products[0];visit(page,base,'product/'+p['_id'],re.escape(p['name']));width(page)
+        visit(page,base,'guide','Find your match|Shopping guide|Find your');width(page)
+        visit(page,base,'admin','Please sign in');width(page)
+    print('Guest routes, account menu, passwords, recovery, Google button (if configured), desktop/tablet/mobile: passed',flush=True)
+def check_local(page,base,browser):
+    setsize(page,SIZES[0]);visit(page,base,'register','Create an account')
+    form=page.locator('[data-form=register]')
+    for n,v in [('name','Browser QA Customer'),('email','browser-customer@example.test'),('password',PASSWORD),('confirmPassword','Mismatch-Only-Password!')]:
+        form.locator('[name='+n+']').fill(v)
+    form.get_by_role('button',name='Create account',exact=True).click()
+    expect(form.get_by_role('alert')).to_contain_text('Passwords do not match')
+    form.locator('[name=confirmPassword]').fill(PASSWORD);form.get_by_role('button',name='Create account',exact=True).click();heading(page,'Hello, Browser')
+    expect(page.locator('.account-cards')).to_be_visible()
+    for route,label in [('orders','Your orders'),('wishlist','Your wishlist'),('concierge','Personal concierge'),('security','Account security'),('support','Support tickets'),('tools','My shopping tools')]:
+        visit(page,base,route,label)
+        for size in SIZES:setsize(page,size);width(page)
+    visit(page,base,'shop','The collection');page.locator('.product-card').first.get_by_role('button',name='Quick view').click()
+    expect(page.get_by_role('dialog',name='Product preview')).to_be_visible()
+    page.get_by_role('dialog',name='Product preview').get_by_role('button',name='Add to bag').click()
+    expect(page.get_by_role('dialog',name='Shopping bag')).to_be_visible()
+    page.get_by_role('dialog',name='Shopping bag').get_by_role('button',name='Close').click()
+    page.locator('.product-card').first.get_by_role('button',name='Compare',exact=True).click()
+    page.get_by_role('link',name='Compare (1)',exact=True).click();heading(page,'Compare your favourites');width(page)
+    visit(page,base,'bag','Your shopping bag');page.locator('input[name=code]').fill('WELCOME10')
+    page.locator('[data-form=coupon]').get_by_role('button',name='Apply').click();expect(page.locator('#toast')).to_contain_text('Coupon applied')
+    page.get_by_role('link',name='Continue to checkout').click();heading(page,'Checkout')
+    for n,v in [('phone','0123456789'),('address','Example street 1'),('city','Test City'),('postalCode','12345'),('country','Test Country')]:
+        page.locator('[data-form=place-order] [name='+n+']').fill(v)
+    page.get_by_role('button',name='Place order').click();heading(page,'Your orders');expect(page.locator('.order-card').first).to_be_visible()
+    visit(page,base,'admin','Access denied')
+    admin=browser.new_context(viewport={'width':1440,'height':900});staff=admin.new_page()
+    errors=[];staff.on('pageerror',lambda error:errors.append(str(error)))
+    visit(staff,base,'login','Welcome back')
+    staff.locator('input[name=email]').fill('qa-owner@example.test');staff.locator('input[name=password]').fill(PASSWORD);staff.locator('[data-form=login]').get_by_role('button',name='Sign in',exact=True).click();heading(staff,'Store management')
+    for route,label in [('overview','Store overview'),('inventory','Inventory'),('products','Products'),('categories','Categories'),('orders','Orders'),('customers','Customers & staff'),('coupons','Coupons|Promotions'),('notifications','Notifications'),('chat','Concierge conversations'),('activity','Activity log'),('settings','Store settings'),('banners','Banner studio'),('finance','Finance'),('suppliers','Suppliers'),('returns','Returns'),('tickets','Customer support tickets'),('abandoned','Abandoned shopping bags'),('business','Business configuration'),('backup','Catalog backup')]:
+        visit(staff,base,'admin/'+route,label)
+        for size in SIZES:setsize(staff,size);width(staff)
+    setsize(staff,SIZES[0]);visit(staff,base,'admin/products','Products')
+    form=staff.locator('[data-form=admin-product]')
+    for n,v in [('name','QA image upload product'),('price','25'),('stock','4'),('description','Disposable browser upload test')]:form.locator('[name='+n+']').fill(v)
+    form.locator('[data-media-picker]').set_input_files([str(ROOT/'client/public/images/prod_1.webp'),str(ROOT/'client/public/images/prod_2.webp')])
+    expect(form.locator('.media-status')).to_contain_text('Uploaded',timeout=30000)
+    expect(form.locator('.media-tile')).to_have_count(2)
+    urls=form.locator('input[data-media-url]').input_value().split(', ')
+    assert len(urls)==2 and all(staff.request.get(base+x).ok for x in urls)
+    form.get_by_role('button',name='Move later').click()
+    assert form.locator('input[data-media-url]').input_value().startswith(urls[1])
+    form.get_by_role('button',name='Add product',exact=True).click();expect(staff.locator('#toast')).to_contain_text('Product saved',timeout=30000)
+    expect(staff.get_by_text('QA image upload product',exact=True)).to_be_visible(timeout=30000)
+    visit(staff,base,'admin/banners','Banner studio')
+    form=staff.locator('[data-form=banner][data-id=hero1]');form.locator('..').locator('summary').click()
+    form.locator('[name=title]').fill('Browser QA banner headline')
+    form.locator('[data-media-picker]').set_input_files(str(ROOT/'client/public/images/prod_3.webp'))
+    expect(form.locator('.media-status')).to_contain_text('Uploaded',timeout=30000)
+    banner_url=form.locator('input[data-media-url]').input_value();assert staff.request.get(base+banner_url).ok
+    form.get_by_role('button',name='Save banner').click();expect(staff.locator('#toast')).to_contain_text('Banner published',timeout=30000)
+    visit(page,base,'home','Browser QA banner headline')
+    expect(page.locator('.hero-photo')).to_have_attribute('src',banner_url)
+    for size in SIZES:setsize(page,size);width(page)
+    # The upload and banner were actually written to the disposable local DB and displayed on a separate customer page.
+    assert not errors,errors
+    admin.close()
+    print('Local registration, checkout, all 19 admin views, real multi-image uploads/reordering and customer banner publication: passed',flush=True)
+def run(base,live=False):
+    with sync_playwright() as p:
+        browser=p.chromium.launch(headless=True)
+        context=browser.new_context(viewport={'width':1440,'height':900},reduced_motion='reduce')
+        page=context.new_page();errors=[]
+        page.on('pageerror',lambda error:errors.append(str(error)))
+        if live:
+            # Wait for this exact release rather than silently testing the previous deployment.
+            deadline=time.monotonic()+240
+            while True:
+                page.goto(base,wait_until='domcontentloaded')
+                if page.locator('meta[name=xervali-release][content="4.1.0"]').count():break
+                if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
+                time.sleep(8)
+            assert page.request.get(base+'/api/health').json()['status']=='online'
+        check_guest(page,base,live)
+        if not live:check_local(page,base,browser)
+        assert not errors,errors
+        browser.close()
+def main():
+    args=argparse.ArgumentParser();args.add_argument('--live');options=args.parse_args()
+    if options.live:run(options.live.rstrip('/'),True);return
+    with tempfile.TemporaryDirectory(prefix='xervali-browser41-') as directory:
+        with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+        env=dict(os.environ,NODE_ENV='development',DATA_FILE=str(Path(directory)/'db.sqlite'),PORT=str(port),HOST='127.0.0.1',PUBLIC_ORIGIN='',COD_ENABLED='true',STRIPE_SECRET_KEY='',STRIPE_WEBHOOK_SECRET='',GOOGLE_CLIENT_ID='',RESEND_API_KEY='',RESET_FROM_EMAIL='',APP_ENCRYPTION_KEY='',TAX_RATE_BPS='0',OWNER_PASSWORD=PASSWORD,VERCEL='0',SUPABASE_URL='',SUPABASE_SECRET_KEY='')
+        proc=subprocess.Popen(['node','-e',"const {server,cfg}=require('./client/api_server/server').createApp({ownerEmail:'qa-owner@example.test'});server.listen(cfg.port,cfg.host)"],cwd=ROOT,env=env)
+        try:
+            base=f'http://127.0.0.1:{port}'
+            for _ in range(60):
+                try:
+                    if urllib.request.urlopen(base+'/api/health',timeout=1).status==200:break
+                except OSError:time.sleep(.2)
+            else:raise RuntimeError('Local server failed')
+            run(base)
+        finally:proc.terminate();proc.wait(timeout=10)
+if __name__=='__main__':main()

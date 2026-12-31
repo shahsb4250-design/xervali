@@ -206,3 +206,22 @@ test('30 owner Google client ID default reaches API; GIS headers and explicit di
  }finally{process.env.GOOGLE_CLIENT_ID=saved;}
  const disabled=await api('/config');assert.equal(disabled.data.googleClientId,null);
 });
+test('62 recovery: generic responses, malformed token, delivery failure preserves previous valid link, throttling and session revocation',async()=>{
+ let sent=[],failed=false;
+ const {app:x,base:at}=await start({origin:'https://store.example.test',resendKey:'test-key',resetFrom:'qa@example.test',fetch:async(url,opts)=>{assert.equal(url,'https://api.resend.com/emails');const mail=JSON.parse(opts.body);if(failed)return new Response('unavailable',{status:503});sent.push(mail);return Response.json({id:'email-test'});}});
+ try{
+  const reg=await api('/auth/register',{method:'POST',at,data:alice,expected:201});
+  const unknown=await api('/auth/forgot-password',{method:'POST',at,data:{email:'not-registered@example.test'}});assert.equal(sent.length,0);
+  const known=await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email}});assert.deepEqual(known.data,unknown.data);assert.equal(sent.length,1);
+  const token=sent[0].text.match(/#reset\/([a-f0-9]{64})/)[1];assert.ok(!JSON.stringify(x.db.read().resets).includes(token));
+  failed=true;await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email}});assert.equal(x.db.read().resets.length,1);
+  await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email}});
+  await api('/auth/forgot-password',{method:'POST',at,data:{email:alice.email},expected:429});
+  await api('/auth/reset-password',{method:'POST',at,data:{token:'z'.repeat(64),password:pwd},expected:400});
+  await api('/auth/reset-password',{method:'POST',at,data:{token,password:'weak'},expected:400});
+  await api('/auth/reset-password',{method:'POST',at,data:{token,password:'New-Password-Only-Test!'}});
+  assert.equal(x.db.read().resets.length,0);
+  await api('/auth/profile',{at,session:reg.cookie,expected:401});
+  await api('/auth/login',{method:'POST',at,data:{email:alice.email,password:'New-Password-Only-Test!'}});
+ }finally{await stop(x);}
+});

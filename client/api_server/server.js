@@ -26,9 +26,10 @@ function createApp(overrides={}){
  const backend=cfg.store||(hosted?new SupabaseStore({url:cfg.supabaseUrl,key:cfg.supabaseKey,ownerFactory:()=>initialOwner(cfg.ownerPassword,cfg.ownerEmail),request:cfg.databaseFetch||fetch}):new Store(cfg.dataFile));
  const authContext=new AsyncLocalStorage();
  const permissions=['catalog','orders','customers','marketing','support','reports','content','procurement'];
- function can(u,group){return u.role==='admin'&&(!Array.isArray(u.staffPermissions)||u.staffPermissions.includes(group));}
+ function can(u,group){return u.role==='admin'&&(!Array.isArray(u.staffPermissions)||(u.staffPermissions.includes(group)||group==='media'&&(u.staffPermissions.includes('content')||u.staffPermissions.includes('catalog'))));}
  function adminGroup(path){
- if(/^\/api\/(?:products|categories|media\/upload|admin\/products|admin\/inventory|export\/(?:products|inventory))/.test(path))return 'catalog';
+ if(path==='/api/media/upload')return 'media';
+ if(/^\/api\/(?:products|categories|admin\/products|admin\/inventory|export\/(?:products|inventory))/.test(path))return 'catalog';
  if(/^\/api\/(?:orders|admin\/orders|admin\/returns|export\/orders|notifications)/.test(path))return 'orders';
  if(/^\/api\/(?:admin\/customers|export\/customers|loyalty\/award)/.test(path))return 'customers';
  if(/^\/api\/(?:coupons|admin\/coupons|admin\/abandoned)/.test(path))return 'marketing';
@@ -129,14 +130,27 @@ function createApp(overrides={}){
   });cookie(res,'',0);return {message:'Password changed. Sign in again.'};
  });
  route('POST','/auth/logout',null,async ({req,res})=>{const t=sessionToken(req);if(t)await db.update(d=>{d.sessions=d.sessions.filter(s=>s.hash!==hash(t));});cookie(res,'',0);return {message:'Signed out.'};});
- route('POST','/auth/forgot-password',null,async ({b})=>{
+ route('POST','/auth/forgot-password',null,async ({b,req})=>{
   if(!recoveryReady)fail(503,'Password recovery email has not been configured.');
-  const e=email(b.email);const u=(await db.read()).users.find(u=>u.email===e&&u.passwordHash);if(u){const token=random();await db.update(d=>{d.resets=d.resets.filter(r=>r.userId!==u._id&&r.expires>Date.now());d.resets.push({hash:hash(token),userId:u._id,expires:Date.now()+1800000});});try{await I.mailReset(cfg,e,token,external);}catch{console.error('Password recovery email delivery failed. Check email provider configuration.');}}
-  return {message:'If an eligible account exists, a reset email will be sent.'};
+  const e=email(b.email);
+  await limit('reset-ip:'+ip(req),10,15*60000);
+  await limit('reset-email:'+e,3,30*60000);
+  const u=(await db.read()).users.find(u=>u.email===e&&u.passwordHash);
+  if(u){
+   const token=random(),digest=hash(token);
+   await db.update(d=>{d.resets=d.resets.filter(r=>r.expires>Date.now());d.resets.push({hash:digest,userId:u._id,expires:Date.now()+1800000});});
+   try{await I.mailReset(cfg,e,token,external);}
+   catch{await db.update(d=>{d.resets=d.resets.filter(r=>r.hash!==digest);});console.error('Password recovery email delivery failed. Check email provider configuration.');}
+  }
+  return {message:'If an eligible account exists, we will attempt to email a reset link.'};
  });
- route('POST','/auth/reset-password',null,async ({b})=>{
-  const token=str(b.token,'reset token',64,64),pw=await hashPassword(b.password);
-  await db.update(d=>{const r=d.resets.find(r=>r.hash===hash(token)&&r.expires>Date.now());if(!r)fail(400,'Reset link is invalid or expired.');const u=byId(d.users,r.userId);if(!u)fail(400,'Reset link is invalid.');u.passwordHash=pw;d.resets=d.resets.filter(x=>x.userId!==u._id);d.sessions=d.sessions.filter(x=>x.userId!==u._id);});return {message:'Password changed. Please sign in.'};
+ route('POST','/auth/reset-password',null,async ({b,req,res})=>{
+  await limit('reset-submit:'+ip(req),10,15*60000);
+  const token=str(b.token,'reset token',64,64);
+  if(!/^[a-f0-9]{64}$/.test(token))fail(400,'Reset link is invalid or expired.');
+  const digest=hash(token),candidate=(await db.read()).resets.find(r=>r.hash===digest&&r.expires>Date.now());if(!candidate)fail(400,'Reset link is invalid or expired.');
+  const pw=await hashPassword(b.password);
+  await db.update(d=>{const r=d.resets.find(r=>r.hash===digest&&r.expires>Date.now());if(!r)fail(400,'Reset link is invalid or expired.');const u=byId(d.users,r.userId);if(!u)fail(400,'Reset link is invalid.');u.passwordHash=pw;d.resets=d.resets.filter(x=>x.userId!==u._id);d.sessions=d.sessions.filter(x=>x.userId!==u._id);});cookie(res,'',0);return {message:'Password changed. Please sign in.'};
  });
  route('GET','/2fa/status','user',async ({u})=>({enabled:!!u.totpSecret}));
  route('POST','/2fa/setup','user',async ({u,b})=>{

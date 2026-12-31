@@ -108,3 +108,16 @@ test('61 v4 frontend: storefront guide, compare, recently viewed, support, invoi
  await h.nav('admin/banners');assert.match(h.view(),/type="file"/);assert.match(h.view(),/Hero slide 3/);assert.equal(await h.form('banner',{title:'Test second hero',label:'Test',description:'Banner QA',image:'/images/prod_2.webp',cta:'Shop',href:'shop',enabled:'on'},'hero2'),'');await h.nav('home');await h.click('hero-slide','1');assert.match(h.view(),/Test second hero/);
  await h.nav('admin/products');assert.match(h.view(),/Choose images/);assert.match(h.view(),/Variants/);assert.match(h.view(),/Bulk product import/);
 });
+test('63 account menu, accessible sign-in and register tabs, recovery availability and password confirmation',async()=>{
+ const h=makeHarness();await h.ready;
+ assert.match(h.view(),/class="account-menu"/);assert.match(h.view(),/Forgot password\?/);
+ let v=await h.nav('account');for(const label of ['Your orders','Wishlist','Shopping tools','Support tickets','Account security'])assert.ok(v.includes(label));
+ v=await h.nav('login');assert.match(v,/class="auth-shell"/);assert.match(v,/data-password-toggle/);assert.match(v,/Forgot password\?/);assert.match(v,/data-form="login"/);
+ v=await h.nav('register');assert.match(v,/Confirm password/);
+ assert.match(await h.form('register',{name:'Mismatch',email:'mismatch@front.test',password:pass,confirmPassword:'wrong'}),/Passwords do not match/);
+ assert.match(await h.nav('forgot'),/Email recovery is temporarily unavailable/);
+ h.t.state.config.passwordRecovery=true;assert.match(await h.nav('forgot'),/Send reset link/);
+ assert.match(await h.nav('reset/not-valid'),/Reset link is invalid/);
+ assert.match(await h.nav('reset/'+'a'.repeat(64)),/Confirm password/);
+ assert.match(await h.form('reset',{password:pass,confirmPassword:'wrong'}),/Passwords do not match/);
+});

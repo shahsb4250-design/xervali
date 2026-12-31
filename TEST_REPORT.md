@@ -1,3 +1,15 @@
+# XERVALI 4.1 — Account experience and QA
+Date: 31 December 2026
+
+## Release validation
+- **64 automated tests passed, 0 failed, 0 skipped**; production build and dependency install passed.
+- All 61 previous tests retained. New groups cover recovery throttling, token hashing, delivery failure and session revocation; guest and signed-in account navigation and password confirmation; and content staff media upload permissions.
+- Live pre-release check verified the Google Identity Services button renders with the configured client ID. Email recovery was not configured at that time.
+- The GitHub workflow runs local Chromium browser QA and public live smoke tests at 1440, 768, 390 and 360 pixel widths. Results are separate from the 64 local tests; consult GitHub Actions after deployment.
+- Authenticated production Google sign-in, actual Supabase uploads/banner publishing, and live password-reset email delivery require authorized sign-in and configured provider credentials. No claim is made that these operations have passed on production yet. The previous mock/local tests cover the server paths; actual production data must not be altered without controlled test scope.
+
+## Prior release coverage (retained)
+
 # XERVALI 4.0 — Commerce+ Studio release validation
 Date: 31 December 2026
 

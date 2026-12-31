@@ -123,3 +123,15 @@ test('60 optional AI and email integration: simulated provider outputs and secre
  await I.sendCartReminder(config,'buyer@example.test','qa-id',async(url,o)=>{assert.equal(url,'https://api.resend.com/emails');assert.equal(o.headers['Idempotency-Key'],'xervali-cart-qa-id');return Response.json({id:'test'})});
  await req('/guide',{method:'POST',session:buyer,body:{question:'watch'},expected:503});
 });
+test('64 content staff can upload banner images, but cannot administer catalog; unrelated staff cannot upload',async()=>{
+ const content=(await req('/auth/register',{method:'POST',body:{name:'Content QA',email:'content@v4.test',password:pw},expected:201})).result;
+ await req('/auth/users/'+content._id+'/role',{method:'PUT',session:admin,body:{role:'admin',password:pw}});
+ await req('/auth/staff/'+content._id,{method:'PUT',session:admin,body:{password:pw,permissions:['content']}});
+ let staff=(await req('/auth/login',{method:'POST',body:{email:content.email,password:pw}})).session;
+ const uploaded=(await req('/media/upload',{method:'POST',session:staff,body:{data},expected:201})).result;
+ await req('/admin/banners',{method:'PUT',session:staff,body:{slot:'shop',enabled:true,title:'Content staff banner',image:uploaded.url}});
+ await req('/admin/products',{session:staff,expected:403});
+ await req('/auth/staff/'+content._id,{method:'PUT',session:admin,body:{password:pw,permissions:['support']}});
+ staff=(await req('/auth/login',{method:'POST',body:{email:content.email,password:pw}})).session;
+ await req('/media/upload',{method:'POST',session:staff,body:{data},expected:403});
+});
