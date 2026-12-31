@@ -64,9 +64,10 @@ function createApp(overrides={}){
    if(cfg.ownerEmail===OWNER_EMAIL){
     const data=await backend.read();
     if(data.ownerInitialized&&!data.ownerEmailCorrected&&data.users.some(u=>u.email===LEGACY_OWNER_EMAIL)){
-     const status=await backend.update(correctOwnerEmail);
-     if(status==='corrected')console.info('XERVALI administrator email correction completed; existing sessions revoked');
-     else if(status==='conflict')console.error('XERVALI administrator email correction needs manual resolution: destination account already exists');
+     const status=await backend.update(d=>correctOwnerEmail(d,{merge:true}));
+     if(status==='merged')console.info('XERVALI approved owner account merge completed; original administrator retained and sessions revoked');
+     else if(status==='corrected')console.info('XERVALI administrator email correction completed; existing sessions revoked');
+     else if(status==='conflict'||status==='mfa-conflict')console.error('XERVALI administrator email correction needs manual resolution:',status);
     }
    }
   })().catch(e=>{initPromise=null;throw e;});

@@ -156,3 +156,31 @@ test('Owner address correction preserves account identity, privileges, password,
  try{const old=await login(a,LEGACY_OWNER_EMAIL);assert.equal(old.data.role,'admin');const existingId=old.data._id;await a.stop();b=await host(db);const corrected=await login(b,OWNER_EMAIL);assert.equal(corrected.data._id,existingId);assert.equal(corrected.data.role,'admin');assert.equal(db.row.data.users.length,1);await login(b,LEGACY_OWNER_EMAIL,pw,401);await req(b,'/auth/profile',{session:old.cookie,expected:401});await req(b,'/auth/register',{method:'POST',data:{name:'Legacy typo',email:LEGACY_OWNER_EMAIL,password:pw},expected:409});}
  finally{if(b)await b.stop();}
 });
+
+test('Approved exact owner merge preserves customer commerce data and only the original admin credentials',async()=>{
+ const owner=await initialOwner(pw,LEGACY_OWNER_EMAIL),duplicate={_id:'customer-existing',email:OWNER_EMAIL,name:'Real customer',role:'customer',passwordHash:await S.hashPassword(newPw),googleId:'google-customer',wishlist:['prod_1','prod_2'],loyaltyPoints:30,savedCart:[{productId:'prod_2',qty:2}]};
+ const d=initialData(owner);d.users.push(duplicate,{_id:'unrelated',email:'other@example.test',role:'customer'});owner.wishlist=['prod_1'];owner.loyaltyPoints=20;owner.savedCart=[{productId:'prod_1',qty:1}];
+ d.orders=[{_id:'old-order',user:{_id:owner._id,email:LEGACY_OWNER_EMAIL}},{_id:'customer-order',user:{_id:duplicate._id,email:OWNER_EMAIL}},{_id:'unrelated-order',user:{_id:'unrelated',email:'other@example.test'}}];
+ for(const k of ['messages','returns','tickets','reviewMedia','restock'])d[k]=[{_id:k,userId:duplicate._id,productId:'prod_1'}];
+ d.products[0].reviews.push({_id:'customer-review',userId:duplicate._id,rating:5});
+ d.sessions=[{userId:owner._id},{userId:duplicate._id},{userId:'unrelated'}];d.resets=[{userId:duplicate._id}];
+ const passwordHash=owner.passwordHash;assert.equal(correctOwnerEmail(d,{merge:true}),'merged');
+ assert.equal(d.users.length,2);assert.equal(owner.email,OWNER_EMAIL);assert.equal(owner.role,'admin');assert.equal(owner.passwordHash,passwordHash);assert.equal(owner.googleId,undefined);
+ assert.equal(owner.loyaltyPoints,50);assert.deepEqual(owner.wishlist,['prod_1','prod_2']);assert.equal(owner.savedCart.length,2);
+ assert.equal(d.orders[0].user.email,OWNER_EMAIL);assert.equal(d.orders[1].user._id,owner._id);assert.equal(d.orders[2].user._id,'unrelated');
+ for(const k of ['messages','returns','tickets','reviewMedia','restock'])assert.equal(d[k][0].userId,owner._id);
+ assert.equal(d.products[0].reviews.at(-1).userId,owner._id);assert.deepEqual(d.sessions,[{userId:'unrelated'}]);assert.equal(d.resets.length,0);
+ assert.equal(correctOwnerEmail(d,{merge:true}),'not-needed');assert.equal(d.ownerAccountMerge.retiredUserId,duplicate._id);assert.ok(!JSON.stringify(d.ownerAccountMerge).includes(duplicate.passwordHash));
+});
+test('Hosted one-time owner merge prevents old customer credentials from granting admin access and preserves existing purchases',async()=>{
+ const db=mockDatabase();const a=await host(db,{ownerEmail:LEGACY_OWNER_EMAIL});let b;
+ try{
+  const old=await login(a,LEGACY_OWNER_EMAIL);const originalId=old.data._id;
+  const customer=await req(a,'/auth/register',{method:'POST',data:{name:'Existing customer',email:OWNER_EMAIL,password:newPw},expected:201});
+  await req(a,'/wishlist',{method:'POST',session:customer.cookie,data:{productId:'prod_1'}});
+  await a.stop();b=await host(db);
+  const admin=await login(b,OWNER_EMAIL);assert.equal(admin.data._id,originalId);assert.equal(admin.data.role,'admin');assert.equal(db.row.data.users.length,1);
+  assert.equal((await req(b,'/wishlist',{session:admin.cookie})).data.length,1);
+  await login(b,OWNER_EMAIL,newPw,401);await req(b,'/auth/profile',{session:customer.cookie,expected:401});await req(b,'/auth/profile',{session:old.cookie,expected:401});
+ }finally{if(b)await b.stop();}
+});
