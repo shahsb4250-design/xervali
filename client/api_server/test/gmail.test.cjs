@@ -96,3 +96,35 @@ test('Recovery cooldown blocks repeat sends and successful resend retires earlie
   await new Promise(r=>setTimeout(r,250));assert.equal((await post('/auth/forgot-password',{email})).status,429);
  }finally{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));}
 });
+test('Google-created Gmail customers can recover via email, keep Google sign-in and stay customers; other identities are protected',async()=>{
+ const {createApp}=require('../server'),crypto=require('node:crypto'),S=require('../security');
+ const {publicKey,privateKey}=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
+ const jwk={...publicKey.export({format:'jwk'}),kid:'qa-key'};
+ const clientId='qa-client.apps.googleusercontent.com',sent=[];
+ const app=createApp({dataFile:':memory:',googleClientId:clientId,recoveryResendMs:0,origin:'https://store.example.test',gmailUser:'store@gmail.com',gmailAppPassword:cfg.gmailAppPassword,fetch:async()=>Response.json({keys:[jwk]}),gmailTransportFactory:()=>({sendMail:async m=>{sent.push(m);return {accepted:[m.to.address],rejected:[]};},close(){}})});
+ await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+app.server.address().port+'/api';
+ const post=(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-Xervali-Request':'1'},body:JSON.stringify(body)});
+ const credential=(email,sub)=>{const body=Buffer.from(JSON.stringify({iss:'https://accounts.google.com',aud:clientId,sub,email,email_verified:true,exp:Math.floor(Date.now()/1000)+600})).toString('base64url'),head=Buffer.from(JSON.stringify({alg:'RS256',kid:'qa-key'})).toString('base64url');return head+'.'+body+'.'+crypto.sign('RSA-SHA256',Buffer.from(head+'.'+body),privateKey).toString('base64url');};
+ const email='google-buyer@gmail.com',other='external@example.test',pw='New-Test-Password-123!';
+ try{
+  const google=credential(email,'google-qa-1'),registered=await post('/auth/google',{credential:google});assert.equal(registered.status,200);
+  const user=await registered.json(),session=registered.headers.get('set-cookie').split(';')[0];assert.equal(user.role,'customer');assert.equal(user.passwordSignIn,false);
+  assert.equal((await post('/auth/google',{credential:credential(other,'google-qa-2')})).status,200);
+  const ineligible=await (await post('/auth/forgot-password',{email:other})).json();assert.equal(sent.length,0);
+  const unknown=await (await post('/auth/forgot-password',{email:'nobody@gmail.com'})).json();assert.equal(unknown.message,ineligible.message);
+  const recovery=await (await post('/auth/forgot-password',{email})).json();assert.equal(recovery.message,unknown.message);assert.equal(sent.length,1);assert.equal(sent[0].to.address,email);
+  const code=sent[0].text.match(/code is: (\d{6})/)[1];
+  assert.equal((await post('/auth/reset-password',{challenge:recovery.challenge,code,password:pw})).status,200);
+  assert.equal((await fetch(base+'/auth/profile',{headers:{Cookie:session}})).status,401);
+  assert.equal((await post('/auth/reset-password',{challenge:recovery.challenge,code,password:pw})).status,400);
+  const login=await post('/auth/login',{email,password:pw});assert.equal(login.status,200);assert.equal((await login.json())._id,user._id);
+  const googleAgain=await post('/auth/google',{credential:google});assert.equal(googleAgain.status,200);assert.equal((await googleAgain.json())._id,user._id);
+  assert.equal((await post('/auth/google',{credential:credential('syedismail12570@gmail.com','owner-google')})).status,403);
+  const second='google-second@gmail.com';assert.equal((await post('/auth/google',{credential:credential(second,'google-qa-3')})).status,200);
+  const challenge=await (await post('/auth/forgot-password',{email:second})).json(),newCode=sent[1].text.match(/code is: (\d{6})/)[1];
+  app.db.update(d=>{d.users.find(u=>u.email===second).role='admin';});
+  assert.equal((await post('/auth/reset-password',{challenge:challenge.challenge,code:newCode,password:pw})).status,400);
+  assert.equal(app.db.read().users.find(u=>u.email===second).passwordHash,undefined);
+ }finally{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));}
+});

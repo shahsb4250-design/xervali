@@ -139,6 +139,11 @@ function createApp(overrides={}){
   });cookie(res,'',0);return {message:'Password changed. Sign in again.'};
  });
  route('POST','/auth/logout',null,async ({req,res})=>{const t=sessionToken(req);if(t)await db.update(d=>{d.sessions=d.sessions.filter(s=>s.hash!==hash(t));});cookie(res,'',0);return {message:'Signed out.'};});
+ // Google previously omitted a password for new customers. Only verified consumer Gmail
+ // identities may establish a store password by mailbox proof; never enable this for admins
+ // or external Google account addresses which could have changed owners.
+ const googleRecoveryEligible=u=>!!(u&&u.role==='customer'&&u.googleId&&!u.passwordHash&&!u.totpSecret&&/@gmail\.com$/.test(u.email)&&u.email!==cfg.ownerEmail&&u.email!==OWNER_EMAIL&&u.email!==LEGACY_OWNER_EMAIL);
+ const recoveryEligible=u=>!!(u?.passwordHash||googleRecoveryEligible(u));
  const recoveryDigest=(challenge,code)=>crypto.createHmac('sha256',secretKey).update('xervali-password-otp-v1:'+challenge+':'+code).digest('hex');
  route('POST','/auth/forgot-password',null,async ({b,req})=>{
   if(!recoveryReady)fail(503,'Password recovery email has not been configured.');
@@ -148,9 +153,9 @@ function createApp(overrides={}){
   if(cooldownMs>0){try{await limit('reset-cooldown:'+e,1,cooldownMs);}catch(error){if(error.status===429)fail(429,'Please wait 60 seconds before requesting another recovery code.');throw error;}}
   await limit('reset-email:'+e,3,30*60000);
   const challenge=random(),challengeHash=hash(challenge),code=String(crypto.randomInt(0,1000000)).padStart(6,'0'),digest=recoveryDigest(challenge,code);
-  const u=(await db.read()).users.find(u=>u.email===e&&u.passwordHash);
+  const u=(await db.read()).users.find(u=>u.email===e&&recoveryEligible(u));
   if(u){
-   const saved=await db.update(d=>{const fresh=byId(d.users,u._id);if(!fresh||fresh.passwordHash!==u.passwordHash)return false;d.resets=d.resets.filter(r=>r.expires>Date.now());d.resets.push({kind:'otp',challengeHash,hash:digest,userId:u._id,attempts:0,pending:true,createdAt:Date.now(),expires:Date.now()+600000});return true;});
+   const saved=await db.update(d=>{const fresh=byId(d.users,u._id);if(!fresh||fresh.email!==e||fresh.passwordHash!==u.passwordHash||!recoveryEligible(fresh))return false;d.resets=d.resets.filter(r=>r.expires>Date.now());d.resets.push({kind:'otp',challengeHash,hash:digest,userId:u._id,emailHash:hash(e),...(googleRecoveryEligible(fresh)?{googleSetup:true,googleIdHash:hash(fresh.googleId)}:{}),attempts:0,pending:true,createdAt:Date.now(),expires:Date.now()+600000});return true;});
    if(saved){
     let accepted=false;
     try{await I.mailReset(cfg,e,code,external);accepted=true;}catch{}
@@ -166,6 +171,7 @@ function createApp(overrides={}){
     });
    }
   }
+  if(!u)console.info('XERVALI recovery request not eligible; no email sent');
   // Same response for an unknown address or unavailable account; never confirm account existence.
   return {challenge,expiresIn:600,resendAfter:Math.ceil(cooldownMs/1000),message:'If your account is eligible, an email containing a six-digit code will be sent.'};
  });
@@ -182,7 +188,8 @@ function createApp(overrides={}){
     const r=d.resets.find(x=>x.kind==='otp'&&!x.pending&&x.challengeHash===challengeHash&&x.expires>Date.now()&&(x.attempts||0)<5);
     if(!r)return false;
     if(!S.safeEqual(r.hash,digest)){r.attempts=(r.attempts||0)+1;return false;}
-    const u=byId(d.users,r.userId);if(!u?.passwordHash)return false;
+    const u=byId(d.users,r.userId);if(!u||r.emailHash&&r.emailHash!==hash(u.email))return false;
+    if(r.googleSetup?(!googleRecoveryEligible(u)||r.googleIdHash!==hash(u.googleId)):!u.passwordHash)return false;
     u.passwordHash=pw;d.resets=d.resets.filter(x=>x.userId!==u._id);d.sessions=d.sessions.filter(x=>x.userId!==u._id);return true;
    });
    if(!changed)fail(400,'The code is incorrect or expired. Request a new code if needed.');
