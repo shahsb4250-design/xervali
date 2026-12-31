@@ -5,8 +5,8 @@ const {createApp}=require('../server'),{SupabaseStore,initialData}=require('../s
 const pw='Hosted-QA-Only-Strong-42!',newPw='New-QA-Only-Password-42!',secret=crypto.randomBytes(32).toString('hex');
 const origin='https://test-store.example',url='https://test-project.supabase.co',key='sb_secret_test_only_not_real';
 function mockDatabase(){
- let row=null,down=false,conflicts=0,initCount=0,requests=0;const rates=new Map();
- return {get row(){return structuredClone(row)},get conflicts(){return conflicts},get initCount(){return initCount},get requests(){return requests},set down(v){down=v},fetch:async(input,options)=>{
+ let row=null,down=false,conflicts=0,initCount=0,requests=0,barrier=null;const rates=new Map();
+ return {get row(){return structuredClone(row)},get conflicts(){return conflicts},get initCount(){return initCount},get requests(){return requests},set down(v){down=v},raceNextWrites(){let release;const wait=new Promise(r=>release=r);barrier={wait,release,n:0};},fetch:async(input,options)=>{
   requests++;assert.equal(options.headers.apikey,key);assert.equal(options.headers.Authorization,undefined);assert.equal(options.redirect,'error');
   if(down)throw Error('simulated network interruption');
   await new Promise(r=>setTimeout(r,2));const u=new URL(input),b=options.body?JSON.parse(options.body):null,method=options.method;
@@ -16,7 +16,7 @@ function mockDatabase(){
   assert.equal(u.pathname,'/rest/v1/xervali_state');
   if(method==='GET')return json(row?[row]:[]);
   if(method==='POST'){assert.match(options.headers.Prefer,/ignore-duplicates/);if(row)return json([]);row=structuredClone(b);initCount++;return json([row],201);}
-  if(method==='PATCH'){assert.match(options.headers.Prefer,/return=representation/);const rev=Number(u.searchParams.get('revision').slice(3));if(rev!==row.revision){conflicts++;return json([]);}row={id:1,...structuredClone(b)};return json([row]);}
+  if(method==='PATCH'){if(barrier){const g=barrier;if(++g.n===2){barrier=null;g.release();}await g.wait;}assert.match(options.headers.Prefer,/return=representation/);const rev=Number(u.searchParams.get('revision').slice(3));if(rev!==row.revision){conflicts++;return json([]);}row={id:1,...structuredClone(b)};return json([row]);}
   return json({},400);
  }};
 }
@@ -63,7 +63,7 @@ test('34 unit: remote storage rejects insecure URL and public key; optimistic co
  const db=mockDatabase(),options={url,key,ownerFactory:()=>initialOwner(pw),request:db.fetch};
  assert.throws(()=>new SupabaseStore({...options,url:'http://test-project.supabase.co'}));assert.throws(()=>new SupabaseStore({...options,key:'sb_publishable_fake'}));
  const a=new SupabaseStore(options),b=new SupabaseStore(options);await Promise.all([a.ready(),b.ready()]);assert.equal(db.initCount,1);assert.equal((await a.read()).users.length,1);
- await Promise.all([a.update(d=>{d.counter=(d.counter||0)+1}),b.update(d=>{d.counter=(d.counter||0)+1})]);assert.equal((await a.read()).counter,2);assert.ok(db.conflicts>=1);
+ db.raceNextWrites();await Promise.all([a.update(d=>{d.counter=(d.counter||0)+1}),b.update(d=>{d.counter=(d.counter||0)+1})]);assert.equal((await a.read()).counter,2);assert.ok(db.conflicts>=1);
  await assert.rejects(a.update(d=>{d.counter=99;throw Error('rollback')}),/rollback/);assert.equal((await b.read()).counter,2);
  db.down=true;await assert.rejects(a.read(),e=>e.status===503);
 });
@@ -133,7 +133,7 @@ test('47 hosted system: admin stock write concurrency and retry share atomic sta
  try{
   const staff=await login(a,OWNER_EMAIL),product=(await req(a,'/admin/inventory',{session:staff.cookie})).data.items.find(p=>p._id==='prod_1');
   const payload={changes:[{productId:product._id,delta:2}],reason:'Hosted restock QA',operationKey:crypto.randomUUID()};
-  await Promise.all([req(a,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:payload}),req(b,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:payload})]);
+  db.raceNextWrites();await Promise.all([req(a,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:payload}),req(b,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:payload})]);
   assert.equal(db.row.data.products.find(p=>p._id==='prod_1').stock,product.stock+2);
   assert.equal(db.row.data.stockMovements.length,1);
   await Promise.all([req(a,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:{...payload,operationKey:crypto.randomUUID()}}),req(b,'/admin/inventory/adjust',{method:'POST',session:staff.cookie,data:{...payload,operationKey:crypto.randomUUID()}})]);

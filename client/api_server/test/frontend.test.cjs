@@ -92,3 +92,19 @@ test('49 storefront merchandising settings take effect safely and reset to origi
  assert.match(await h.nav('home'),/New &lt;script&gt;QA&lt;\/script&gt;/);assert.ok(!h.view().includes('<script>QA</script>'));assert.match(h.view(),/Winter edit/);
  await h.nav('admin/settings');await h.form('settings',{announcement:'QA',bannerActive:'on',conciergeStatus:'Open',heroTitle:'',heroLabel:'',heroSubtitle:'',heroImage:''});assert.match(await h.nav('home'),/Objects of<br>distinction/);
 });
+
+test('61 v4 frontend: storefront guide, compare, recently viewed, support, invoice, account tools and new admin modules',async()=>{
+ const h=makeHarness();await h.ready;
+ assert.match(h.view(),/Quick view/);assert.match(h.view(),/Dark theme/);assert.match(h.view(),/Find your match/);
+ await h.nav('shop');await h.click('compare','prod_1');assert.match(await h.nav('compare'),/Chronograph Royal Edition/);
+ await h.nav('guide');assert.equal(await h.form('guide',{q:'headphones'}),'');assert.match(h.view(),/Acoustic One Wireless Studio Headphones/);
+ await h.nav('product/prod_1');assert.match(await h.nav('home'),/Recently viewed/);
+ await h.form('login',{email:'customer@front.test',password:pass});assert.match(await h.nav('tools'),/Saved shopping bag/);await h.nav('support');assert.equal(await h.form('ticket',{subject:'UI QA',text:'Question about the product.'}),'');assert.match(h.view(),/UI QA/);
+ const o=app.db.read().orders.find(o=>o.user.email==='customer@front.test');assert.match(await h.nav('invoice/'+o._id),/Print \/ Save PDF/);
+ await h.click('logout');assert.equal(await h.form('login',{email:'customer@front.test',password:pass}),'');
+ for(const [route,label] of [['banners','Banner studio'],['finance','Finance & expenses'],['suppliers','Suppliers & purchases'],['returns','Returns & refunds'],['tickets','Customer support tickets'],['abandoned','Abandoned shopping bags'],['business','Business configuration'],['backup','Catalog backup & recovery']]){
+   assert.ok((await h.nav('admin/'+route)).includes(label),route+' '+h.view().slice(-350));
+ }
+ await h.nav('admin/banners');assert.match(h.view(),/type="file"/);assert.match(h.view(),/Hero slide 3/);assert.equal(await h.form('banner',{title:'Test second hero',label:'Test',description:'Banner QA',image:'/images/prod_2.webp',cta:'Shop',href:'shop',enabled:'on'},'hero2'),'');await h.nav('home');await h.click('hero-slide','1');assert.match(h.view(),/Test second hero/);
+ await h.nav('admin/products');assert.match(h.view(),/Choose images/);assert.match(h.view(),/Variants/);assert.match(h.view(),/Bulk product import/);
+});

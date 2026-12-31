@@ -1,6 +1,19 @@
-# XERVALI — Vercel release 3.1.0
+# XERVALI — Vercel release 4.0.0
 
 A complete storefront and administration application, including source, product imagery, API, hosted persistence, build configuration, migration and automated tests. This release uses Node.js 24 and Supabase PostgreSQL in production. No npm runtime dependencies are required.
+
+## Release 4.0 — Commerce+ Studio
+
+- **Product images:** Admin → Products → choose images or drag/drop from the device. JPEG, PNG and WebP images are resized to at most 1800px and compressed in the browser, uploaded through an authenticated server route, and stored in the public `xervali-public-media` Supabase Storage bucket. Up to eight images with previews, reordering, removal and first-image selection. The bucket is created on the first successful upload using the existing server-only Supabase key; no new env variable or SQL migration is needed. If bucket creation is denied, create a public bucket with that exact name in Supabase Storage and allow JPEG/PNG/WebP/MP4, max file size 3 MiB. Never allow anonymous writes. Uploaded objects may remain in storage when a form is abandoned; removal only detaches an image from the product, not from other references.
+- **Banner Studio:** Admin → Banner studio. Configure each of the three hero slides, collection tiles, editorial feature, homepage promotion, shop and About banner; upload an image, edit the text and CTA, toggle visibility and schedule UTC dates. The top announcement is still edited in Admin → Settings. Blank values use defaults. Updates do not require redeployment.
+- Animated product entrances, reveal and hover, bag drawer, quick preview, order timeline and interactive drag-through photo gallery. Ordered angle photos can simulate a rotation; this is not a generated 3D model.
+- Compare four products, recently viewed, related product suggestions, catalogue preference guide, dark theme, English/Urdu toggle (common interface labels, not translated custom content), saved shopping bags, return requests, support tickets, restock watchlist, verified photo and short MP4 reviews, print/save invoice as PDF.
+- Staff permission categories, session revocation, recent/new-browser sign-in history, basic high-value/unverified-payment flags, scheduled coupons, catalog import/backup/recovery, purchase receipts and suppliers, costs and expenses, refund workflow, customer cart reminders and new audit events.
+- Business settings: display exchange rates per 1 USD, PKR/EUR/GBP/AED, Pakistan city fees, WhatsApp link, manual bank/Easypaisa/JazzCash instructions, editable browser metadata. Enter your own current exchange rates and payment details; the order ledger and checkout settle in USD. Manual transfers are only marked paid after admin verifies actual receipt, and refunds are recorded after external payment is actually returned. Tracking supports manually entered HTTPS courier links.
+- Optional AI shopping assistant: configure server-only `OPENAI_API_KEY` and `OPENAI_MODEL`; authenticated customers can explicitly choose AI matching instead of the local catalog guide. API usage may incur cost. Cart reminder email requires existing `RESEND_API_KEY`, `RESET_FROM_EMAIL` and `PUBLIC_ORIGIN`; only consented customers and eligible saved carts can receive a reminder. No provider calls are made without configuration.
+- Catalog backup restores only missing products/categories; use Supabase provider backups for complete disaster recovery. No destructive full-database restore endpoint is exposed. Full crawler-friendly multilingual product URLs and server-rendered SEO are not included in the hash-based storefront.
+
+The existing Vercel settings, authentication and database data remain unchanged. New fields are initialized lazily. Do not re-run owner initialization or replace your live database. Live Google login, external payment/AI/email and first production image upload require verification using your account/configured credentials.
 
 ## What's new in 3.1 — Motion & Studio
 

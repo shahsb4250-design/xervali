@@ -16,7 +16,7 @@ const safeEqual=(a,b)=>{const x=Buffer.from(String(a)),y=Buffer.from(String(b));
 const derive=(p,s)=>new Promise((resolve,reject)=>crypto.scrypt(p,s,64,{N:32768,r:8,p:1,maxmem:64*1024*1024},(e,k)=>e?reject(e):resolve(k.toString('hex'))));
 async function hashPassword(p){const salt=crypto.randomBytes(16).toString('hex');return salt+':'+await derive(password(p),salt);}
 async function checkPassword(p,encoded){if(typeof p!=='string'||p.length>128||!encoded)return false;const [salt,value]=encoded.split(':');return !!salt&&!!value&&safeEqual(await derive(p,salt),value);}
-function publicUser(u){return {_id:u._id,name:u.name,email:u.email,role:u.role,isAdmin:u.role==='admin',loyaltyPoints:u.loyaltyPoints||0,twoFactorEnabled:!!u.totpSecret,passwordSignIn:!!u.passwordHash,createdAt:u.createdAt};}
+function publicUser(u){return {_id:u._id,name:u.name,email:u.email,role:u.role,isAdmin:u.role==='admin',...(Array.isArray(u.staffPermissions)?{staffPermissions:u.staffPermissions}:{}),loyaltyPoints:u.loyaltyPoints||0,twoFactorEnabled:!!u.totpSecret,passwordSignIn:!!u.passwordHash,createdAt:u.createdAt};}
 const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 function makeTotp(){const b=crypto.randomBytes(20);let bits=0,n=0,out='';for(const byte of b){n=(n<<8)|byte;bits+=8;while(bits>=5){out+=alphabet[(n>>>(bits-=5))&31];}}return out;}
 function totp(secret,step){let n=0,bits=0,bytes=[];for(const c of secret){n=(n<<5)|alphabet.indexOf(c);bits+=5;if(bits>=8)bytes.push((n>>>(bits-=8))&255);}const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(step));const h=crypto.createHmac('sha1',Buffer.from(bytes)).update(counter).digest();const offset=h[19]&15;return String((h.readUInt32BE(offset)&0x7fffffff)%1000000).padStart(6,'0');}

@@ -1,35 +1,26 @@
-# XERVALI 3.1 — Motion & Studio release validation
+# XERVALI 4.0 — Commerce+ Studio release validation
 Date: 31 December 2026
 
 ## Automated result
-49 test groups passed, zero failed, zero skipped on Node 24.24.0. A fresh dependency-free install and production build passed. The original 38 groups were retained; 11 new groups validate this version. Tests use isolated SQLite databases, fake hosted PostgREST, synthetic accounts and mocked external providers.
+61 test groups passed, 0 failed, 0 skipped on Node 24.24.0. The production build and syntax checks passed. The 49 existing groups were retained, and 12 new groups exercised the 4.0 release. Tests use isolated SQLite databases, mock hosted PostgREST/Storage, synthetic accounts and simulated external providers. No real production customer data, bank transfer, email, payment, AI request or order was changed.
 
 | Module | Validation |
 |---|---|
-| Storefront | Existing public and account pages, manual collection carousel navigation, quick add, bag persistence, wishlist, filters, checkout, order history, review, concierge and safe text encoding |
-| Motion and responsive design | Styles include hero animation, reveal, hover and reduced-motion support; automated source/DOM tests pass. Visual QA requires a real browser. |
-| Analytics | Actual paid-order totals by payment date, 7/30/90/365-day date ranges, prior period, AOV, order status, paid item sales, empty data, invalid period rejection |
-| Inventory | Signed multi-product changes, validate-without-partial-write, rollback, repeated operation idempotency, movement history, catalogue consistency, CSV and concurrent remote mock writes |
-| Orders | Existing checkout and fulfillment, private notes accessible to administrators only, customer isolation, status/payment search filters and exports |
-| Customers | Search, role protection, segmentation, lifetime paid order statistics and CSV; protected credentials never returned |
-| Promotions | Existing coupon validation/creation, pause and enable changes checkout discount eligibility, malformed status rejection |
-| Settings | Homepage merchandising inputs, URL validation, escaped text, clearing restores fallback theme, existing settings preserved |
-| Activity | Human administrator actions, resource/actor/date and bounded history; private note text not exposed in general audit |
-| Security | Server role checks for all new reads and writes, session revocation, MFA, password hashing, CSRF, request limits, rate limiting, token and webhook validation |
-| Hosted-system tests | Two serverless handler instances share simulated persistent DB, concurrent stock adjustments and replay protection, consistent role changes and order reservation |
-| Real production data | No live writes or test orders performed during automated tests; new fields are additive and do not require resetting database or re-bootstrap |
-| External providers | Real Google sign-in, Stripe payment and recovery delivery were not tested by this release's automated suite. Existing provider mock tests retained. |
+| Media | Real WebP bytes uploaded and retrieved in local integration test; anonymous/customer upload denied; SVG rejected; mocked hosted bucket provisioning and authenticated binary upload; product image URL saved |
+| Banners | Independent slots, public settings, schedule validation, invalid CTA rejection, administrator authorization, originating form handler rendering slide changes |
+| Variants | Exact variant selection required, separate prices and stock, inventory consistency, reservation/cancellation and invalid variant removal, cost privacy |
+| Business/payment | Configurable rates and PK city shipping quotes, stale total rejection, manual payment awaiting receipt, verified reference, blocked premature shipping, delivery tracking |
+| Finance/procurement | Historical unit cost snapshot, revenue and cost/deduction arithmetic, suppliers, stock receipts, expense and estimated contribution totals |
+| Returns/reviews | Verified delivered purchase required for photo upload, attachment ownership check, valid approval/receipt/refund transitions, external refund confirmation |
+| Tickets/restock/cart | Account isolation, customer and staff replies, stock availability, saved carts, opt-in abandoned cart eligibility, email unavailable cleanly |
+| Staff/security | Existing owner bootstrap and 2FA, password recovery and provider mocks preserved; restricted staff route permissions, permission-change session revocation, active session revocation, no credentials in responses |
+| Import/backup/promotions | Atomic CSV/JSON service import, rollback, catalog-only backup, non-overwriting recovery, scheduled coupon eligibility |
+| Optional AI/email | Mock Responses API parsed and only valid product IDs returned; opted-in reminder uses provider idempotency key; configuration gate |
+| Customer UX | Actual storefront JS/form/action VM with real HTTP API: guide, comparison, recently viewed, support, invoice and shopping tools; all new admin routes and banner publishing; local CSS syntax and motion styles |
+| Existing modules | Registration, login, Google signature validation, CSRF, order/checkout, Stripe webhook, coupons, roles, concurrency, analytics, past storefront and admin workflows |
 
-## Reference patterns
-The feature selection was informed by the documentation of established commerce platforms, not their proprietary designs:
-- Shopify admin search and activity logs: https://help.shopify.com/en/manual/shopify-admin/admin-search and https://help.shopify.com/en/manual/shopify-admin/activity-logs
-- Shopify bulk actions: https://help.shopify.com/en/manual/shopify-admin/productivity-tools/bulk-actions
-- WooCommerce analytics and order reports: https://woocommerce.com/document/woocommerce-analytics/ and https://woocommerce.com/document/woocommerce-analytics/orders-report/
+## Visual test limitation
+The local Chromium executable was unavailable (the installed launcher pointed to a missing binary). Browser-driven desktop/tablet/mobile tests could not complete in this environment. The JS VM tests do not substitute for visual QA. Production deployment and public smoke checks are performed separately; authenticated production image upload, checkout and external provider calls must be verified by the owner.
 
-## Release acceptance
-- See TEST_RESULTS.txt for exact named test groups, result and timing.
-- Re-run: npm ci; npm test. Build output: client/dist.
-- Real browser layout and production administrator workflow should be smoke-tested on the final deployed URL (desktop/mobile, administrator sign-in, reports, search, safe test stock adjustment with reconciliation).
-- Historic activity is not backfilled; new actions create new log records. Paid revenue includes order totals; best-seller gross item sales are before order discounts/tax/shipping adjustments. Reports use UTC dates. No sales forecasts or artificial revenue are generated.
-- Inventory adjustment history and administrative activity are bounded; operation retry keys are retained for the most recent 500 inventory adjustments. The store remains a small-store architecture using a shared versioned JSON record.
-- Vercel deployment uses existing environment settings. Do not drop the database or rerun bootstrap.
+## Notes
+The API has no npm runtime dependencies. Supabase Storage is provisioned on first image upload with server-only credentials. Image-type validation is based on signatures plus size limits; client compression is performed in a browser. Uploaded media may be retained even if detached from a product. Reviews are public attachments. Full database recovery, automated provider refunds/merchant-wallet processing, real 3D models, full catalog translation and crawler-rendered multilingual pages require additional setup or scope. Finance reports are estimates where historical costs are missing. Exchange rates are configured by the owner, and checkout is USD. Cart reminders are explicit staff actions, not unsolicited campaigns. All previous configuration and existing data remain intact.

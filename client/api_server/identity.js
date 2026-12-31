@@ -17,8 +17,8 @@ function roleChange(data,actorId,targetId,next,confirmedHash,code,unseal){
  if(target.role===next)return {user:publicUser(target),changed:false};
  if(actor.totpSecret){const step=verifyTotp(unseal(actor.totpSecret),code,actor.lastTotpStep);if(step===null)fail(401,'Enter a fresh authenticator code.');actor.lastTotpStep=step;}
  if(next==='admin'&&!target.passwordHash)fail(409,'This account needs a password sign-in method before becoming an administrator.');
- if(next==='customer'&&target.role==='admin'&&data.users.filter(u=>u.role==='admin').length<=1)fail(409,'Keep at least one administrator. Promote another account first.');
- const previous=target.role;target.role=next;
+ if(next==='customer'&&target.role==='admin'&&!Array.isArray(target.staffPermissions)&&data.users.filter(u=>u.role==='admin'&&!Array.isArray(u.staffPermissions)).length<=1)fail(409,'Keep at least one administrator. Promote another account first.');
+ const previous=target.role;target.role=next;delete target.staffPermissions;
  // All sessions of the affected user are revoked; new rights take effect on a fresh login.
  data.sessions=data.sessions.filter(s=>s.userId!==targetId);
  data.roleHistory=data.roleHistory||[];

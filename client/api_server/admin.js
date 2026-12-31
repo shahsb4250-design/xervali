@@ -23,7 +23,7 @@ function adjustStock(d,u,body){
   const key=str(c.productId,'product ID',1,100),delta=integer(c.delta,'stock adjustment',-100000,100000);
   if(!delta||seen.has(key))fail(400,'Use one non-zero adjustment per product.');seen.add(key);
   const p=byId(d.products,key);if(!p)fail(404,'Product not found.');
-  const to=integer(p.stock+delta,'resulting stock',0,100000);
+  if(p.variants?.length)fail(400,'Adjust variant stock in the product editor.');const to=integer(p.stock+delta,'resulting stock',0,100000);
   return {p,delta,to};
  });
  for(const {p,delta,to} of prepared){
@@ -39,8 +39,8 @@ function report(d,days=30,clock=Date.now()){
  if(![7,30,90,365].includes(days))fail(400,'Choose 7, 30, 90 or 365 days.');
  const today=Math.floor(clock/DAY)*DAY,end=today+DAY,from=end-days*DAY,prevFrom=from-days*DAY;
  const inside=(v,a,b)=>{const ms=Date.parse(v);return ms>=a&&ms<b;};
- const placed=d.orders.filter(o=>inside(o.createdAt,from,end)),paid=d.orders.filter(o=>o.isPaid&&inside(o.paidAt||o.createdAt,from,end));
- const previous=d.orders.filter(o=>o.isPaid&&inside(o.paidAt||o.createdAt,prevFrom,from));
+ const placed=d.orders.filter(o=>inside(o.createdAt,from,end)),paid=d.orders.filter(o=>o.isPaid&&!o.refundedAt&&inside(o.paidAt||o.createdAt,from,end));
+ const previous=d.orders.filter(o=>o.isPaid&&!o.refundedAt&&inside(o.paidAt||o.createdAt,prevFrom,from));
  const revenue=sumMoney(paid),priorRevenue=sumMoney(previous),width=days===7?1:Math.ceil(days/10),series=[];
  for(let start=from;start<end;start+=width*DAY){
   const stop=Math.min(end,start+width*DAY),date=new Date(start).toISOString().slice(0,10);
@@ -53,7 +53,7 @@ function report(d,days=30,clock=Date.now()){
 }
 function customers(d){
  const totals=new Map();
- for(const o of d.orders){const x=totals.get(o.user._id)||{orders:0,paidOrders:0,paidCents:0};if(o.status!=='Cancelled')x.orders++;if(o.isPaid){x.paidOrders++;x.paidCents+=cents(o.totalPrice)}totals.set(o.user._id,x);}
+ for(const o of d.orders){const x=totals.get(o.user._id)||{orders:0,paidOrders:0,paidCents:0};if(o.status!=='Cancelled')x.orders++;if(o.isPaid&&!o.refundedAt){x.paidOrders++;x.paidCents+=cents(o.totalPrice)}totals.set(o.user._id,x);}
  return d.users.map(u=>{const x=totals.get(u._id)||{orders:0,paidOrders:0,paidCents:0};return {...publicUser(u),orderCount:x.orders,paidOrders:x.paidOrders,lifetimeSpend:x.paidCents/100};});
 }
 function search(d,query){
