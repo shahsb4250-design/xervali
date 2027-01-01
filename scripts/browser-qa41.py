@@ -23,6 +23,19 @@ def setsize(page,size):
 def screenshot(page, label):
     folder=ROOT/'test-artifacts';folder.mkdir(exist_ok=True)
     page.screenshot(path=folder/(label+'.png'),full_page=True,animations='disabled')
+def check_receipt(browser):
+    html=subprocess.check_output(['node','-e',"""const {message}=require('./client/api_server/order-email');const o={orderNumber:'XV-DEMO',createdAt:'2027-01-01',user:{name:'Customer Example',email:'buyer@example.test'},status:'Processing',paymentMethod:'Cash on delivery',paymentCurrency:'PKR',paymentAmount:3300,paymentBreakdown:{itemsPrice:2800,shippingPrice:500,discountAmount:0,taxPrice:0},orderItems:[{name:'Travel accessory',qty:1}]};process.stdout.write(message({origin:'https://store.example.test'},o,'customer').html);"""],cwd=ROOT,text=True)
+    context=browser.new_context()
+    page=context.new_page()
+    for size in SIZES:
+        setsize(page,size);page.set_content(html)
+        heading(page,'Thank you for your order')
+        expect(page.get_by_text('XV-DEMO',exact=True)).to_be_visible()
+        expect(page.get_by_text(re.compile(r'PKR\s*3,300.00'),exact=True)).to_be_visible()
+        expect(page.get_by_role('link',name='View your order')).to_have_attribute('href','https://store.example.test/#orders')
+        width(page)
+        screenshot(page,'receipt-'+str(size[0]))
+    context.close()
 def check_guest(page,base,live=False):
     cfg=page.request.get(base+'/api/config').json()
     products=page.request.get(base+'/api/products').json()
@@ -268,12 +281,12 @@ def run(base,live=False):
             deadline=time.monotonic()+240
             while True:
                 page.goto(base,wait_until='domcontentloaded')
-                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'Flat delivery fee (PKR)' in page.request.get(base+'/src/main.js').text():break
+                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'Resend confirmation email' in page.request.get(base+'/src/main.js').text():break
                 if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
                 time.sleep(8)
             assert page.request.get(base+'/api/health').json()['status']=='online'
         check_guest(page,base,live)
-        if not live:check_local(page,base,browser)
+        if not live:check_local(page,base,browser);check_receipt(browser)
         assert not errors,errors
         browser.close()
 def main():

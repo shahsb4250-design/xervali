@@ -91,7 +91,7 @@ function createApp(overrides={}){
  function publicProduct(p){const {unitCost,...safe}=p;return {...safe,reviews:(p.reviews||[]).map(({userId,...review})=>review)};}
  function product(d,productId){const p=byId(d.products,productId);if(!p)fail(404,'Product not found.');return p;}
  function order(d,orderId,u){const o=d.orders.find(o=>o._id===orderId||o.orderNumber===orderId);if(!o||!can(u,'orders')&&o.user._id!==u._id)fail(404,'Order not found.');return o;}
- function orderView(o){const {idempotencyKey,requestFingerprint,stripeSessionId,staffNotes,orderEmails,...x}=o;return {...x,orderItems:x.orderItems.map(({unitCost,...i})=>i)};}
+ function orderView(o){const {idempotencyKey,requestFingerprint,stripeSessionId,staffNotes,orderEmails,...x}=o;return {...x,confirmationEmail:OE.customerView(o),orderItems:x.orderItems.map(({unitCost,...i})=>i)};}
  route('GET','/health',null,async ()=>{await db.read();return {status:'online',storeName:'XERVALI',database:hosted?'PostgreSQL (Supabase)':'SQLite'};});
  route('GET','/config',null,async ()=>{const s=(await db.read()).settings,options=P.publicMethods(s,paymentConfig);return {googleClientId:cfg.googleClientId||null,passwordRecovery:recoveryReady,aiGuide:!!(cfg.openaiKey&&cfg.openaiModel),cartReminders:recoveryReady,paymentMethods:options.map(x=>x.id),paymentOptions:options,currency:P.currency(s),taxRateBps:cfg.taxBps};});
  route('POST','/auth/register',null,async ({b,res})=>{
@@ -261,6 +261,14 @@ function createApp(overrides={}){
   await OE.dispatch(db,cfg,o._id,external,p[1]);
   const fresh=order(await db.read(),o._id,u);
   return {orderEmails:OE.view(fresh)};
+ });
+ route('POST','/orders/([^/]+)/email/customer/resend','user',async ({p,u})=>{
+  const o=order(await db.read(),p[0],u);
+  if(o.user._id!==u._id&&!can(u,'orders'))fail(404,'Order not found.');
+  await limit('customer-order-email:'+u._id,10,3600000);
+  await OE.dispatch(db,cfg,o._id,external,'customer',true);
+  const fresh=order(await db.read(),o._id,u);
+  return {confirmationEmail:OE.customerView(fresh)};
  });
  route('GET','/orders/([^/]+)','user',async ({p,u})=>orderView(order((await db.read()),p[0],u)));
  route('POST','/orders/([^/]+)/checkout','user',async ({p,u})=>{

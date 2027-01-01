@@ -22,6 +22,7 @@ test('order received sends both emails once, preserves settlement currency, hand
   assert.equal(sent.length,2);assert.deepEqual(sent.map(x=>x.to.address).sort(),[buyer,owner].sort());assert.ok(sent.every(x=>x.text.includes(first.data.orderNumber)&&x.text.includes('PKR')&&x.text.includes('500.00')&&x.text.includes('Not yet paid')));
   assert.match(sent.find(x=>x.to.address===buyer).text,/#orders/);assert.match(sent.find(x=>x.to.address===owner).text,/#admin\/orders\?search=/);
   assert.notEqual(sent[0].messageId,sent[1].messageId);
+  assert.ok(sent.every(x=>x.html.includes('XERVALI')&&x.html.includes(first.data.orderNumber)&&x.html.includes('500.00')&&x.html.includes('#203c2d')));
   assert.ok(!('orderEmails' in first.data));assert.equal((await req('/orders','GET',null,a.cookie)).data[0].orderEmails.customer.status,'sent');
   await req('/orders','POST',body,b.cookie);assert.equal(sent.length,2);
   failCustomer=true;
@@ -34,6 +35,21 @@ test('order received sends both emails once, preserves settlement currency, hand
   failCustomer=false;const retry=await req('/orders/'+oid+'/email/customer/retry','POST',{},a.cookie);assert.equal(retry.status,200);assert.equal(retry.data.orderEmails.customer.status,'sent');assert.equal(sent.length,5);
   assert.equal((await req('/orders/'+oid+'/email/customer/retry','POST',{},a.cookie)).status,409);
   assert.equal(app.db.read().orders.length,2);
+  // Provider accepted the first copy; a customer can explicitly request a new
+  // message ID after cooldown, but cannot send to another address or order.
+  const firstId=first.data._id;
+  const resendPath='/orders/'+firstId+'/email/customer/resend';
+  assert.equal((await req(resendPath,'POST',{},b.cookie)).status,409);
+  const other=await req('/auth/register','POST',{name:'Other Buyer',email:'other@example.test',password});
+  assert.equal((await req(resendPath,'POST',{},other.cookie)).status,404);
+  app.db.update(d=>{d.orders.find(o=>o._id===firstId).orderEmails.customer.finishedAt=Date.now()-61000;});
+  const original=sent.find(m=>m.to.address===buyer);
+  const again=await req(resendPath,'POST',{email:'attacker@example.test'},b.cookie);assert.equal(again.status,200);assert.equal(again.data.confirmationEmail.status,'sent');assert.equal(sent.length,6);
+  assert.equal(sent.at(-1).to.address,buyer);assert.notEqual(sent.at(-1).messageId,original.messageId);
+  assert.equal((await req(resendPath,'POST',{},a.cookie)).status,409);
+  app.db.update(d=>{delete d.orders.find(o=>o._id===firstId).orderEmails;});
+  const previous=await req(resendPath,'POST',{},a.cookie);assert.equal(previous.status,200);assert.equal(sent.at(-1).to.address,buyer);assert.equal(sent.length,7);
+  assert.equal(app.db.read().orders.length,2);
  }finally{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));}
 });
 test('order mail selects an active administrator, never a demoted owner or unauthorized staff member',()=>{
@@ -42,7 +58,12 @@ test('order mail selects an active administrator, never a demoted owner or unaut
 });
 test('Resend order emails use a stable order-specific idempotency key and reject recipient lists',async()=>{
  const cfg={origin:'https://store.example.test',resendKey:'test',resetFrom:'XERVALI <store@example.test>'};
- let n=0;const request=async(url,opts)=>{n++;assert.equal(opts.headers['Idempotency-Key'],'xervali-order-'+('b'.repeat(64)));assert.deepEqual(JSON.parse(opts.body).to,[buyer]);return {ok:true};};
- await I.sendOrderEmail(cfg,buyer,'Order received','Test','b'.repeat(64),request);
+ let n=0;const request=async(url,opts)=>{n++;assert.equal(opts.headers['Idempotency-Key'],'xervali-order-'+('b'.repeat(64)));assert.deepEqual(JSON.parse(opts.body).to,[buyer]);assert.equal(JSON.parse(opts.body).html,'<p>Beautiful receipt</p>');assert.equal(JSON.parse(opts.body).text,'Test');return {ok:true};};
+ await I.sendOrderEmail(cfg,buyer,'Order received','Test','b'.repeat(64),request,'<p>Beautiful receipt</p>');
  await assert.rejects(I.sendOrderEmail(cfg,'buyer@example.test,other@example.test','Order','Test','b'.repeat(64),request),e=>e.status===400);assert.equal(n,1);
+});
+
+test('receipt HTML escapes customer and product text, retains actual order amount and payment state',()=>{
+ const order={orderNumber:'XV-QA',createdAt:'2027-01-01',user:{name:'<img src=x onerror=alert(1)>',email:'buyer@example.test'},status:'Processing',paymentMethod:'Cash on delivery',paymentCurrency:'PKR',paymentAmount:3300,paymentBreakdown:{itemsPrice:2800,shippingPrice:500,discountAmount:0,taxPrice:0},orderItems:[{name:'A & B <script>',qty:1}]};
+ const message=OE.message({origin:'https://store.example.test'},order,'customer');assert.match(message.html,/&lt;img src=x onerror=alert\(1\)&gt;/);assert.match(message.html,/A &amp; B &lt;script&gt;/);assert.doesNotMatch(message.html,/<script>|<img src=x/);assert.match(message.html,/PKR[^<]*3,300\.00/);assert.match(message.html,/Not yet paid/);assert.match(message.html,/https:\/\/store.example.test\/#orders/);assert.match(message.text,/Order: XV-QA/);
 });
