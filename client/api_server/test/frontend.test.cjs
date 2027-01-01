@@ -163,7 +163,7 @@ test('Homepage merchandising UI publishes admin section order, labels, visibilit
 test('83 frontend business configuration, currency display, WhatsApp and custom payment details',async()=>{
  const a=makeHarness();await a.ready;await a.nav('login');await a.form('login',{email:'customer@front.test',password:pass});await a.nav('admin/business');
  assert.match(a.view(),/Default storefront and offline payment currency/);
- assert.equal(await a.form('business',{defaultCurrency:'PKR','rate-PKR':'280',whatsapp:'923001234567',whatsappEnabled:'on',whatsappMessage:'Hello & welcome',cities:''}),'');
+ assert.equal(await a.form('business',{defaultCurrency:'PKR','rate-PKR':'280',whatsapp:'03001234567',whatsappEnabled:'on',whatsappMessage:'Hello & welcome',cities:''}),'');
  await a.nav('admin/payments');assert.match(a.view(),/Add manual payment method/);
  assert.equal(await a.form('payment-method',{label:'QA Custom Wallet',instructions:'QA wallet & reference',enabled:'on'}),'');
  const b=makeHarness();await b.ready;assert.match(b.view(),/floating-whatsapp/);assert.match(b.view(),/wa.me\/923001234567\?text=Hello%20%26%20welcome/);

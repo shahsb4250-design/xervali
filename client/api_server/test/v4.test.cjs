@@ -138,8 +138,9 @@ test('64 content staff can upload banner images, but cannot administer catalog; 
 test('81 admin payment methods and PKR: permission, precise quote, stale quote protection, immutable settlement and verification',async()=>{
  const business={rates:{PKR:280},defaultCurrency:'PKR',whatsapp:'923001234567',whatsappEnabled:true,whatsappMessage:'Hello <support>',deliveryCities:[]};
  await req('/admin/business',{method:'PUT',session:admin,body:{...business,rates:{}},expected:400});
- await req('/admin/business',{method:'PUT',session:admin,body:{...business,whatsapp:'03001234567'},expected:400});
- await req('/admin/business',{method:'PUT',session:admin,body:business});
+ await req('/admin/business',{method:'PUT',session:admin,body:{...business,whatsapp:'01234567890'},expected:400});
+ await req('/admin/business',{method:'PUT',session:admin,body:{...business,whatsapp:'03001234567'}});
+ assert.equal((await req('/settings')).result.whatsapp,'923001234567');
  assert.equal((await req('/config')).result.currency,'PKR');
  assert.equal((await req('/settings')).result.whatsappEnabled,true);
  const method={label:'QA Wallet',instructions:'Test-only bank account',enabled:true};

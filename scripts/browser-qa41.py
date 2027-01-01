@@ -26,6 +26,11 @@ def screenshot(page, label):
 def check_guest(page,base,live=False):
     cfg=page.request.get(base+'/api/config').json()
     products=page.request.get(base+'/api/products').json()
+    settings=page.request.get(base+'/api/settings').json()
+    whatsapp_number=re.sub(r'[\s()-]','',str(settings.get('whatsapp') or '')).lstrip('+')
+    if re.fullmatch(r'03\d{9}',whatsapp_number):
+        whatsapp_number='92'+whatsapp_number[1:]
+    has_whatsapp=settings.get('whatsappEnabled',True) and bool(re.fullmatch(r'[1-9]\d{7,14}',whatsapp_number))
     assert products, 'No catalogue products available'
     for size in SIZES:
         setsize(page,size)
@@ -59,6 +64,14 @@ def check_guest(page,base,live=False):
         visit(page,base,'reset/invalid','Reset link is invalid');width(page)
         visit(page,base,'home','.+');width(page)
         cart=page.locator('.floating-cart');expect(cart).to_be_visible()
+        whatsapp=page.locator('.floating-whatsapp')
+        if has_whatsapp:
+            expect(whatsapp).to_be_visible()
+            assert whatsapp.get_attribute('href').startswith('https://wa.me/'+whatsapp_number+'?text=')
+            w=whatsapp.bounding_box();c=cart.bounding_box()
+            assert w and c and w['x']+w['width']<c['x'], 'Floating buttons overlap'
+        else:
+            expect(whatsapp).to_have_count(0)
         page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
         box=cart.bounding_box();assert box and box['y']>=0 and box['x']+box['width']<=size[0]+1 and box['y']+box['height']<=size[1]+1
         page.evaluate('window.scrollTo(0, 0)')
@@ -168,7 +181,7 @@ def check_local(page,base,browser):
     form=staff.locator('[data-form=business]')
     form.locator('[name=defaultCurrency]').select_option('PKR')
     form.locator('[name=rate-PKR]').fill('280')
-    form.locator('[name=whatsapp]').fill('923001234567')
+    form.locator('[name=whatsapp]').fill('03001234567')
     form.locator('[name=whatsappEnabled]').check()
     form.locator('[name=whatsappMessage]').fill('Test support message')
     form.get_by_role('button',name='Save business settings').click()
@@ -220,7 +233,7 @@ def run(base,live=False):
             deadline=time.monotonic()+240
             while True:
                 page.goto(base,wait_until='domcontentloaded')
-                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'floatingWhatsApp' in page.request.get(base+'/src/main.js').text():break
+                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'WhatsApp number (03... or +92...)' in page.request.get(base+'/src/main.js').text():break
                 if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
                 time.sleep(8)
             assert page.request.get(base+'/api/health').json()['status']=='online'
