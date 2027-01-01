@@ -143,6 +143,12 @@ def check_local(page,base,browser):
     for route,label in [('overview','Store overview'),('inventory','Inventory'),('products','Products'),('categories','Categories'),('orders','Orders'),('customers','Customers & staff'),('coupons','Coupons|Promotions'),('notifications','Notifications'),('chat','Concierge conversations'),('activity','Activity log'),('settings','Store settings'),('banners','Banner studio'),('homepage','Homepage layout'),('finance','Finance'),('suppliers','Suppliers'),('returns','Returns'),('tickets','Customer support tickets'),('abandoned','Abandoned shopping bags'),('business','Business configuration'),('payments','Payment methods'),('backup','Catalog backup')]:
         visit(staff,base,'admin/'+route,label)
         for size in SIZES:setsize(staff,size);width(staff)
+    setsize(staff,SIZES[0]);visit(staff,base,'admin/orders','Orders')
+    emails=staff.locator('.order-card').first.locator('details').filter(has=staff.get_by_text('Order emails',exact=True))
+    emails.locator('summary').click()
+    expect(emails).to_contain_text('Customer confirmation: Pending')
+    expect(emails).to_contain_text('Administrator notification: Pending')
+    expect(emails.get_by_role('button',name='Retry customer email')).to_be_visible()
     setsize(staff,SIZES[0]);visit(staff,base,'admin/products','Products')
     form=staff.locator('[data-form=admin-product]')
     for n,v in [('name','QA image upload product'),('price','25'),('stock','4'),('description','Disposable browser upload test')]:form.locator('[name='+n+']').fill(v)

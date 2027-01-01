@@ -36,7 +36,7 @@ function mailDiagnostic(error,provider){
  const stage=['CONN','CONNECT','AUTH','AUTH PLAIN','AUTH LOGIN','EHLO','STARTTLS','MAIL FROM','RCPT TO','DATA'].includes(error?.command)?error.command:'unknown';
  const status=Number(error?.responseCode);return {provider,code,stage,...(Number.isInteger(status)&&status>=400&&status<=599?{status}:{})};
 }
-async function sendMail(cfg,to,subject,text,request=fetch,key){
+async function sendMail(cfg,to,subject,text,request=fetch,key,kind='cart'){
  const provider=mailProvider(cfg);
  try{
   if(provider==='gmail'){
@@ -45,7 +45,7 @@ async function sendMail(cfg,to,subject,text,request=fetch,key){
    for(const port of [465,587]){
     const transport=create({host:'smtp.gmail.com',port,secure:port===465,requireTLS:port===587,auth:{user:cfg.gmailUser,pass:cfg.gmailAppPassword},connectionTimeout:6500,greetingTimeout:6500,socketTimeout:12000,logger:false,debug:false,tls:{minVersion:'TLSv1.2'},disableFileAccess:true,disableUrlAccess:true});
     try{
-     const result=await transport.sendMail({from:{name:'XERVALI',address:cfg.gmailUser},to:{address:to},subject,text,...(key?{messageId:'<xervali-cart-'+key+'@gmail.com>'}:{})});
+     const result=await transport.sendMail({from:{name:'XERVALI',address:cfg.gmailUser},to:{address:to},subject,text,...(key?{messageId:'<xervali-'+kind+'-'+key+'@gmail.com>'}:{})});
      if(!Array.isArray(result.accepted)||!result.accepted.some(address=>String(address).toLowerCase()===to.toLowerCase())||result.rejected?.length)throw Object.assign(Error('Recipient rejected'),{code:'EREJECTED'});
      console.info('XERVALI email accepted by Gmail SMTP');
      return;
@@ -58,7 +58,7 @@ async function sendMail(cfg,to,subject,text,request=fetch,key){
   }
   if(provider!=='resend')throw Object.assign(Error(),{code:'EMAIL_UNCONFIGURED'});
   const headers={Authorization:'Bearer '+cfg.resendKey,'Content-Type':'application/json'};
-  if(key)headers['Idempotency-Key']='xervali-cart-'+key;
+  if(key)headers['Idempotency-Key']='xervali-'+kind+'-'+key;
   const r=await request('https://api.resend.com/emails',{method:'POST',headers,body:JSON.stringify({from:cfg.resetFrom,to:[to],subject,text}),signal:AbortSignal.timeout(8000),redirect:'error'});
   if(!r.ok)throw Object.assign(Error(),{code:'RESEND_HTTP',responseCode:r.status});
   console.info('XERVALI email accepted by Resend');
@@ -74,4 +74,9 @@ async function shoppingGuide(cfg,question,products,request=fetch){
 async function sendCartReminder(cfg,to,key,request=fetch){
  return sendMail(cfg,to,'Your saved XERVALI shopping bag','Your saved shopping bag is ready when you are. Sign in and recover your bag from '+cfg.origin+'/#tools\nTo stop reminders, save your bag with reminders unchecked in Shopping tools.',request,key);
 }
-module.exports={googleCredential,stripeRequest,mailProvider,mailReset,shoppingGuide,sendCartReminder};
+async function sendOrderEmail(cfg,to,subject,text,key,request=fetch){
+ // Only a single plain mailbox is permitted; never parse display names or lists.
+ if(!/^[^\s@,;<>:"()\[\]\\]+@[^\s@,;<>:"()\[\]\\]+\.[^\s@,;<>:"()\[\]\\]+$/.test(to))fail(400,'Invalid order email recipient.');
+ return sendMail(cfg,to,subject,text,request,key,'order');
+}
+module.exports={sendOrderEmail,googleCredential,stripeRequest,mailProvider,mailReset,shoppingGuide,sendCartReminder};

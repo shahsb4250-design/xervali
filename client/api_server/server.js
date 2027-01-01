@@ -2,7 +2,7 @@
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {Store,SupabaseStore}=require('./store'),{config}=require('./config');
 const {AsyncLocalStorage}=require('node:async_hooks'),{OWNER_EMAIL,LEGACY_OWNER_EMAIL,correctOwnerEmail,initialOwner,roleChange}=require('./identity');
-const S=require('./security'),C=require('./commerce'),I=require('./integrations'),A=require('./admin'),X=require('./advanced'),M=require('./media'),P=require('./payments'),Money=require('./money');
+const S=require('./security'),C=require('./commerce'),I=require('./integrations'),A=require('./admin'),X=require('./advanced'),M=require('./media'),P=require('./payments'),Money=require('./money'),OE=require('./order-email');
 const {fail,str,email,integer,cents,password,random,hash,hashPassword,checkPassword,publicUser,makeTotp,verifyTotp,verifyStripeSignature}=S;
 const {id,now,byId,quote,productInput,createOrder,cancel,markPaid}=C;
 const LIMIT=64*1024;
@@ -91,7 +91,7 @@ function createApp(overrides={}){
  function publicProduct(p){const {unitCost,...safe}=p;return {...safe,reviews:(p.reviews||[]).map(({userId,...review})=>review)};}
  function product(d,productId){const p=byId(d.products,productId);if(!p)fail(404,'Product not found.');return p;}
  function order(d,orderId,u){const o=d.orders.find(o=>o._id===orderId||o.orderNumber===orderId);if(!o||!can(u,'orders')&&o.user._id!==u._id)fail(404,'Order not found.');return o;}
- function orderView(o){const {idempotencyKey,requestFingerprint,stripeSessionId,staffNotes,...x}=o;return {...x,orderItems:x.orderItems.map(({unitCost,...i})=>i)};}
+ function orderView(o){const {idempotencyKey,requestFingerprint,stripeSessionId,staffNotes,orderEmails,...x}=o;return {...x,orderItems:x.orderItems.map(({unitCost,...i})=>i)};}
  route('GET','/health',null,async ()=>{await db.read();return {status:'online',storeName:'XERVALI',database:hosted?'PostgreSQL (Supabase)':'SQLite'};});
  route('GET','/config',null,async ()=>{const s=(await db.read()).settings,options=P.publicMethods(s,paymentConfig);return {googleClientId:cfg.googleClientId||null,passwordRecovery:recoveryReady,aiGuide:!!(cfg.openaiKey&&cfg.openaiModel),cartReminders:recoveryReady,paymentMethods:options.map(x=>x.id),paymentOptions:options,currency:P.currency(s),taxRateBps:cfg.taxBps};});
  route('POST','/auth/register',null,async ({b,res})=>{
@@ -249,10 +249,19 @@ function createApp(overrides={}){
  route('POST','/orders/quote',null,async ({b})=>{const d=await db.read(),q=quote(d,b.orderItems,b.couponCode,cfg.taxBps,b.shippingAddress);if(b.paymentMethod)Object.assign(q,P.payment(d.settings,paymentConfig,b.paymentMethod,q));q.orderItems=q.orderItems.map(({unitCost,...i})=>i);return q;});
  route('POST','/orders','user',async ({b,u})=>{
   const method=str(b.paymentMethod,'payment method',1,100);
-  const result=await db.update(d=>{const r=createOrder(d,u,b,cfg.taxBps,method,paymentConfig);if(r.created){const x=byId(d.users,u._id);x.savedCart=[];}return r;});return [result.created?201:200,orderView(result.order)];
+  const result=await db.update(d=>{const r=createOrder(d,u,b,cfg.taxBps,method,paymentConfig);if(r.created){const x=byId(d.users,u._id);x.savedCart=[];OE.initialize(r.order);}return r;});
+  try{await OE.dispatch(backend,cfg,result.order._id,external);}catch{console.error('XERVALI order email bookkeeping unavailable');}
+  return [result.created?201:200,orderView(result.order)];
  });
  route('GET','/orders/my','user',async ({u})=>(await db.read()).orders.filter(o=>o.user._id===u._id).map(orderView));
- route('GET','/orders','admin',async ()=>(await db.read()).orders.map(o=>({...orderView(o),staffNotes:o.staffNotes||[],reviewFlag:o.totalPrice>=2000?'High-value order — verify before shipping':o.paymentMethod!=='Cash on delivery'&&!o.isPaid?'Payment verification pending':''})));
+ route('GET','/orders','admin',async ()=>(await db.read()).orders.map(o=>({...orderView(o),staffNotes:o.staffNotes||[],orderEmails:OE.view(o),reviewFlag:o.totalPrice>=2000?'High-value order — verify before shipping':o.paymentMethod!=='Cash on delivery'&&!o.isPaid?'Payment verification pending':''})));
+ route('POST','/orders/([^/]+)/email/(customer|admin)/retry','admin',async ({p,u,req})=>{
+  await limit('order-email-retry:'+u._id,20,60000);
+  const o=order(await db.read(),p[0],u);
+  await OE.dispatch(db,cfg,o._id,external,p[1]);
+  const fresh=order(await db.read(),o._id,u);
+  return {orderEmails:OE.view(fresh)};
+ });
  route('GET','/orders/([^/]+)','user',async ({p,u})=>orderView(order((await db.read()),p[0],u)));
  route('POST','/orders/([^/]+)/checkout','user',async ({p,u})=>{
   if(!stripeReady)fail(503,'Card payments are not configured.');
