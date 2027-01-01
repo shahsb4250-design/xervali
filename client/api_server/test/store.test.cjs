@@ -58,15 +58,15 @@ test('07 wishlist isolation, idempotent save, real product check and removal',as
  await api('/wishlist',{method:'POST',session:a,data:{productId:'nope'},expected:404});await api('/wishlist/prod_1',{method:'DELETE',session:a});assert.equal((await api('/wishlist',{session:a})).data.length,0);
 });
 test('08 cart quote and server-side price, coupon minimum, shipping and invalid quantities',async()=>{
- const r=await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_1',qty:1,price:0.01}],couponCode:'WELCOME10',totalPrice:0.01}});assert.equal(r.data.itemsPrice,1250);assert.equal(r.data.discountAmount,125);assert.equal(r.data.shippingPrice,0);assert.equal(r.data.totalPrice,1125);
- const cheap=await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_6',qty:1}]}});assert.equal(cheap.data.totalPrice,210);
+ const r=await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_1',qty:1,price:0.01}],couponCode:'WELCOME10',totalPrice:0.01}});assert.equal(r.data.itemsPrice,1250);assert.equal(r.data.discountAmount,125);assert.equal(r.data.shippingPrice,1.81);assert.equal(r.data.totalPrice,1126.81);
+ const cheap=await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_6',qty:1}]}});assert.equal(cheap.data.totalPrice,196.81);
  await api('/coupons/validate',{method:'POST',data:{code:'WELCOME10',orderItems:[{productId:'prod_1',qty:1}]}});await api('/coupons/validate',{method:'POST',data:{code:'LUXE50',orderItems:[{productId:'prod_6',qty:1}]},expected:400});
  for(const qty of [-1,0,1.5,'1',100])await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_1',qty}]},expected:400});await api('/orders/quote',{method:'POST',data:{orderItems:[]},expected:400});await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_1',qty:99}]},expected:409});await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'missing',qty:1}]},expected:404});
 });
 test('09 real COD order, client payment/price manipulation ignored, duplicate key idempotency and private order access',async()=>{
  const start=(await api('/products/prod_1')).data.stock;
  const data={...create('Cash on delivery',undefined,'checkout-key-1','WELCOME10'),totalPrice:0,isPaid:true,paidAt:'2026-01-01',paymentResult:{status:'succeeded'},user:{_id:bobId}};
- const r=await api('/orders',{method:'POST',session:a,data,expected:201});orderId=r.data._id;assert.equal(r.data.totalPrice,1125);assert.equal(r.data.isPaid,false);assert.equal(r.data.paidAt,null);assert.equal(r.data.user._id,aliceId);assert.equal((await api('/products/prod_1')).data.stock,start-1);
+ const r=await api('/orders',{method:'POST',session:a,data,expected:201});orderId=r.data._id;assert.equal(r.data.totalPrice,1126.81);assert.equal(r.data.isPaid,false);assert.equal(r.data.paidAt,null);assert.equal(r.data.user._id,aliceId);assert.equal((await api('/products/prod_1')).data.stock,start-1);
  const again=await api('/orders',{method:'POST',session:a,data});assert.equal(again.data._id,orderId);assert.equal((await api('/products/prod_1')).data.stock,start-1);
  await api('/orders',{method:'POST',session:a,data:{...data,orderItems:[{productId:'prod_2',qty:1}]},expected:409});
  assert.equal((await api('/orders/my',{session:a})).data.length,1);assert.equal((await api('/orders/my',{session:b})).data.length,0);await api('/orders/'+orderId,{session:b,expected:404});await api('/orders/'+orderId,{session:a});await api('/orders/'+orderId,{session:staff});
@@ -76,7 +76,7 @@ test('10 admin delivery transitions, verified payment confirmation, loyalty, ser
  await api('/orders/'+orderId+'/confirm-cod',{method:'POST',session:staff,expected:409});await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Delivered'},expected:409});
  await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Shipped'},expected:400});await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Shipped',trackingNumber:'TRACK123'}});
  await api('/orders/'+orderId+'/cancel',{method:'POST',session:a,expected:409});await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Delivered'}});
- const r=await api('/orders/'+orderId+'/confirm-cod',{method:'POST',session:staff});assert.equal(r.data.isPaid,true);assert.ok(r.data.paidAt);const pts=(await api('/loyalty',{session:a})).data.points;assert.equal(pts,1125);await api('/orders/'+orderId+'/confirm-cod',{method:'POST',session:staff});assert.equal((await api('/loyalty',{session:a})).data.points,pts);
+ const r=await api('/orders/'+orderId+'/confirm-cod',{method:'POST',session:staff});assert.equal(r.data.isPaid,true);assert.ok(r.data.paidAt);const pts=(await api('/loyalty',{session:a})).data.points;assert.equal(pts,1126);await api('/orders/'+orderId+'/confirm-cod',{method:'POST',session:staff});assert.equal((await api('/loyalty',{session:a})).data.points,pts);
  const issued=await api('/orders/'+orderId+'/serial',{method:'POST',session:staff});serial=issued.data.serialCode;assert.ok(serial);assert.equal((await api('/serial/'+serial)).data.verified,true);await api('/serial/fake',{expected:404});
  await api('/products/prod_1/reviews',{method:'POST',session:b,data:{rating:5,comment:'Fake'},expected:403});await api('/products/prod_1/reviews',{method:'POST',session:a,data:{rating:6,comment:'Invalid'},expected:400});const p=await api('/products/prod_1/reviews',{method:'POST',session:a,data:{rating:5,comment:'Verified test review'},expected:201});assert.equal(p.data.rating,5);assert.equal(p.data.numReviews,1);await api('/products/prod_1/reviews',{method:'POST',session:a,data:{rating:4,comment:'Duplicate'},expected:409});
 });
@@ -100,7 +100,7 @@ test('13 coupon administration, invalid percentages and expiration, flat discoun
  const payload={code:'QA100',discountType:'percentage',discountValue:100,minPurchase:0,expiryDate:'2099-12-31'};
  await api('/coupons',{method:'POST',session:staff,data:{...payload,discountValue:101},expected:400});await api('/coupons',{method:'POST',session:staff,data:{...payload,discountValue:-5},expected:400});await api('/coupons',{method:'POST',session:staff,data:{...payload,expiryDate:'2000-01-01'},expected:400});await api('/coupons',{method:'POST',session:staff,data:{...payload,expiryDate:'2099-02-30'},expected:400});
  coupon=(await api('/coupons',{method:'POST',session:staff,data:payload,expected:201})).data;assert.equal((await api('/coupons',{session:staff})).data.some(x=>x.code==='QA100'),true);
- const quote=(await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_6',qty:1}],couponCode:'QA100'}})).data;assert.equal(quote.totalPrice,15);await api('/coupons/'+coupon._id,{method:'DELETE',session:staff});await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_6',qty:1}],couponCode:'QA100'},expected:400});
+ const quote=(await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_6',qty:1}],couponCode:'QA100'}})).data;assert.equal(quote.totalPrice,1.81);await api('/coupons/'+coupon._id,{method:'DELETE',session:staff});await api('/orders/quote',{method:'POST',data:{orderItems:[{productId:'prod_6',qty:1}],couponCode:'QA100'},expected:400});
 });
 test('14 chat conversation privacy, sender identity and moderator reply',async()=>{
  const msg=await api('/chat/send',{method:'POST',session:a,data:{text:'Test message',sender:'admin',targetUserId:bobId},expected:201});assert.equal(msg.data.sender,'customer');assert.equal(msg.data.userId,aliceId);
@@ -108,7 +108,7 @@ test('14 chat conversation privacy, sender identity and moderator reply',async()
 });
 test('15 notifications, reports, user list, safe CSV and store settings',async()=>{
  const r=await api('/notifications',{session:staff});assert.ok(r.data.unreadCount>=2);notification=r.data.notifications[0]._id;await api('/notifications/'+notification+'/read',{method:'PUT',session:staff});assert.equal((await api('/notifications/read-all',{method:'PUT',session:staff})).data.unreadCount,0);
- const stats=(await api('/analytics',{session:staff})).data;assert.equal(stats.revenue,1125);assert.equal(stats.paidOrders,1);
+ const stats=(await api('/analytics',{session:staff})).data;assert.equal(stats.revenue,1126.81);assert.equal(stats.paidOrders,1);
  const users=(await api('/auth/users',{session:staff})).data;assert.equal(users.length,3);assert.ok(users.every(u=>!Object.hasOwn(u,'passwordHash')));await api('/loyalty/award',{method:'POST',session:staff,data:{userId:bobId,points:10}});assert.equal((await api('/loyalty',{session:b})).data.points,10);
  const csv=await api('/export/orders',{session:staff});assert.match(csv.data,/Order.*Customer/);assert.match(csv.headers.get('content-disposition'),/attachment/);
  const inj=(await api('/products',{method:'POST',session:staff,data:{name:'=FORMULA()',category:'Timepieces',price:10,stock:1,description:'test'},expected:201})).data;assert.match((await api('/export/products',{session:staff})).data,/"'=FORMULA\(\)"/);await api('/products/'+inj._id,{method:'DELETE',session:staff});
@@ -135,14 +135,14 @@ test('19 Stripe configured sandbox mock: stable checkout, raw signature, amount 
  try{
   const t=await ar('/auth/register',{method:'POST',data:{...alice,email:'stripe@example.test'},expected:201});const session=t.cookie;
   const o=(await ar('/orders',{method:'POST',session,data:create('Stripe'),expected:201})).data;assert.equal(o.isPaid,false);assert.equal(o.status,'Awaiting payment');
-  const first=(await ar('/orders/'+o._id+'/checkout',{method:'POST',session})).data;const second=(await ar('/orders/'+o._id+'/checkout',{method:'POST',session})).data;assert.equal(first.url,second.url);assert.equal(calls.length,1);assert.equal(calls[0].opts.body.get('line_items[0][price_data][unit_amount]'),'125000');
+  const first=(await ar('/orders/'+o._id+'/checkout',{method:'POST',session})).data;const second=(await ar('/orders/'+o._id+'/checkout',{method:'POST',session})).data;assert.equal(first.url,second.url);assert.equal(calls.length,1);assert.equal(calls[0].opts.body.get('line_items[0][price_data][unit_amount]'),'125181');
   await ar('/orders/'+o._id+'/cancel',{method:'POST',session,expected:409});
   const send=async(event,expected=200,valid=true)=>{const raw=JSON.stringify(event),t=Math.floor(Date.now()/1000),sig=crypto.createHmac('sha256',secret).update(t+'.'+raw).digest('hex');return ar('/payments/stripe/webhook',{method:'POST',raw,headers:{'stripe-signature':'t='+t+',v1='+(valid?sig:'bad')},expected});};
-  const event={id:'evt_1',type:'checkout.session.completed',data:{object:{id:'cs_test_1',metadata:{order_id:o._id},currency:'usd',amount_total:125000,payment_status:'paid'}}};
+  const event={id:'evt_1',type:'checkout.session.completed',data:{object:{id:'cs_test_1',metadata:{order_id:o._id},currency:'usd',amount_total:125181,payment_status:'paid'}}};
   await send(event,400,false);await send({...event,data:{object:{...event.data.object,amount_total:1}}},409);
   assert.equal((await ar('/orders/'+o._id,{session})).data.isPaid,false);await send(event);await send(event);
-  assert.equal((await ar('/orders/'+o._id,{session})).data.isPaid,true);assert.equal((await ar('/loyalty',{session})).data.points,1250);
-  const stock=(await ar('/products/prod_1')).data.stock;const expired=(await ar('/orders',{method:'POST',session,data:create('Stripe'),expected:201})).data;await ar('/orders/'+expired._id+'/checkout',{method:'POST',session});await send({id:'evt_2',type:'checkout.session.expired',data:{object:{id:'cs_test_2',metadata:{order_id:expired._id},currency:'usd',amount_total:125000,payment_status:'unpaid'}}});assert.equal((await ar('/products/prod_1')).data.stock,stock);assert.equal((await ar('/orders/'+expired._id,{session})).data.status,'Cancelled');
+  assert.equal((await ar('/orders/'+o._id,{session})).data.isPaid,true);assert.equal((await ar('/loyalty',{session})).data.points,1251);
+  const stock=(await ar('/products/prod_1')).data.stock;const expired=(await ar('/orders',{method:'POST',session,data:create('Stripe'),expected:201})).data;await ar('/orders/'+expired._id+'/checkout',{method:'POST',session});await send({id:'evt_2',type:'checkout.session.expired',data:{object:{id:'cs_test_2',metadata:{order_id:expired._id},currency:'usd',amount_total:125181,payment_status:'unpaid'}}});assert.equal((await ar('/products/prod_1')).data.stock,stock);assert.equal((await ar('/orders/'+expired._id,{session})).data.status,'Cancelled');
  }finally{await stop(x);}
 });
 test('20 Google signature/audience verification with isolated generated key; rejects spoofing and account takeover',async()=>{

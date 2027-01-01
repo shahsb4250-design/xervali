@@ -1,8 +1,8 @@
 'use strict';
 const {fail,str,hash}=require('./security');
-const currencies=['USD','PKR','EUR','GBP','AED'];
+const Money=require('./money'),{currencies,currency}=Money;
 const basic=[['Cash on delivery','cod'],['Stripe','stripe'],['Bank transfer','manual'],['Easypaisa (manual)','manual'],['JazzCash (manual)','manual']];
-function currency(s){return currencies.includes(s.defaultCurrency)&&s.rates?.[s.defaultCurrency]>0?s.defaultCurrency:'USD';}
+
 function methods(s,cfg){
  const configured=s.paymentOptions;
  const records=configured||basic.map(([id,kind])=>({id,kind,label:id,enabled:kind!=='manual'||!!s.transferInstructions,instructions:kind==='manual'?s.transferInstructions||'':''}));
@@ -27,10 +27,11 @@ function publicMethods(s,cfg){return methods(s,cfg).filter(p=>p.enabled&&p.avail
 function payment(s,cfg,method,total){
  const p=publicMethods(s,cfg).find(p=>p.id===method);
  if(!p)fail(400,'Selected payment method is unavailable.');
- const code=p.kind==='stripe'?'USD':currency(s),rate=code==='USD'?1:s.rates[code];
- const amount=Math.round(total*rate*100)/100;
- if(!Number.isSafeInteger(Math.round(amount*100))||(total>0&&amount<=0))fail(400,'Invalid converted payment amount.');
- const snapshot={paymentKind:p.kind,paymentLabel:p.label,paymentInstructions:p.instructions,paymentCurrency:code,paymentRate:rate,paymentAmount:amount};
+ const code=p.kind==='stripe'?'USD':currency(s),rate=Money.rates(s)[code];
+ const q=typeof total==='object'?Money.amounts(s,total,code):null,base=typeof total==='object'?total.totalPrice:total;
+ const amount=q?q.totalPrice:Money.round(base*rate);
+ if(!Number.isSafeInteger(Math.round(amount*100))||(base>0&&amount<=0))fail(400,'Invalid converted payment amount.');
+ const snapshot={paymentKind:p.kind,paymentLabel:p.label,paymentInstructions:p.instructions,paymentCurrency:code,paymentRate:rate,paymentAmount:amount,...(q?{paymentBreakdown:q}:{})};
  return {...snapshot,paymentVersion:hash(JSON.stringify(snapshot))};
 }
 module.exports={currencies,currency,methods,saveMethod,publicMethods,payment};

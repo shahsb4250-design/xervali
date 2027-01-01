@@ -34,11 +34,11 @@ test('23 frontend customer forms: registration, wishlist, bag persistence, quant
  await h.nav('product/prod_1');await h.click('save','prod_1');assert.match(await h.nav('wishlist'),/Chronograph Royal Edition/);await h.click('save','prod_1');assert.match(await h.nav('wishlist'),/Nothing saved yet/);
  await h.nav('product/prod_1');assert.equal(await h.form('add-bag',{qty:'1'},'prod_1'),'');assert.match(h.context.localStorage.getItem('xervali-bag-v2'),/prod_1/);assert.match(await h.nav('bag'),/\$1,250\.00/);
  assert.equal(await h.form('bag-qty',{qty:'2'},'prod_1'),'');assert.match(h.view(),/\$2,500\.00/);
- assert.equal(await h.form('coupon',{code:'WELCOME10'}),'');assert.match(h.view(),/\$2,250\.00/);
+ assert.equal(await h.form('coupon',{code:'WELCOME10'}),'');assert.match(h.view(),/\$2,251\.81/);
  assert.ok(await h.form('coupon',{code:'INVALID'}));
  assert.match(await h.nav('checkout'),/Delivery details/);
  assert.equal(await h.form('place-order',{name:'Frontend Customer',phone:'0000000',address:'1 Test Street',city:'Test City',postalCode:'1234',country:'Test Country',paymentMethod:'Cash on delivery'}),'');
- assert.equal(h.t.state.bag.length,0);assert.match(await h.nav('orders'),/Unpaid/);assert.match(h.view(),/\$2,250\.00/);
+ assert.equal(h.t.state.bag.length,0);assert.match(await h.nav('orders'),/Unpaid/);assert.match(h.view(),/\$2,251\.81/);
  assert.match(await h.nav('concierge'),/Personal concierge/);assert.equal(await h.form('message',{text:'Frontend concierge test'}),'');assert.match(h.view(),/Frontend concierge test/);
  assert.match(await h.nav('security'),/Set up 2FA/);assert.match(await h.nav('admin'),/Access denied/);
  await h.click('logout');assert.equal(h.t.state.user,null);assert.match(await h.nav('orders'),/Please sign in/);
@@ -174,4 +174,31 @@ test('83 frontend business configuration, currency display, WhatsApp and custom 
  assert.equal(await b.form('place-order',{name:'Currency Buyer',phone:'0000000',address:'1 Test Street',city:'Test City',postalCode:'1234',country:'Pakistan',paymentMethod:id}),'');
  assert.match(await b.nav('orders'),/QA wallet &amp; reference/);assert.match(b.view(),/PKR/);
  const o=app.db.read().orders.find(o=>o.paymentMethod===id);assert.match(await b.nav('invoice/'+o._id),/Original payment amount:.*PKR/);
+});
+test('85 currency follows admin forms, customer checkout, reporting and historical invoices',async()=>{
+ const priorApp=app,priorBase=base;app=createApp({dataFile:':memory:'});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port;
+ try{
+ const passwordHash=await S.hashPassword(pass);app.db.update(d=>d.users.push({_id:'currency-admin',name:'Currency Admin',email:'currency-admin@front.test',role:'admin',passwordHash,wishlist:[],createdAt:C.now()}));
+ const a=makeHarness();await a.ready;await a.nav('login');assert.equal(await a.form('login',{email:'currency-admin@front.test',password:pass}),'');
+ await a.nav('admin/business');
+ assert.equal(await a.form('business',{defaultCurrency:'PKR','rate-PKR':'280','rate-EUR':'0.9','rate-GBP':'0.8','rate-AED':'3.67',shippingFeePkr:'500',freeShippingPkr:'',whatsapp:'',cities:''}),'');
+ assert.match(a.view(),/Flat delivery fee \(PKR\)/);
+ assert.match(await a.nav('admin/products'),/Price \(PKR\)/);
+ assert.equal(await a.form('admin-product',{name:'Currency QA product',category:'Timepieces',brand:'Xervali',price:'2800',originalPrice:'2800',stock:'5',description:'Currency test',image:'/images/prod_1.webp'}),'');
+ const product=a.t.state.products.find(p=>p.name==='Currency QA product');assert.equal(product.price,10);
+ assert.match(await a.nav('admin/finance'),/Amount \(PKR\)/);
+ assert.match(await a.nav('admin/coupons'),/Minimum purchase \(PKR\)/);
+ const b=makeHarness();await b.ready;await b.nav('register');assert.equal(await b.form('register',{name:'Currency Buyer',email:'currency-buyer@front.test',password:pass}),'');
+ await b.nav('product/'+product._id);assert.match(b.view(),/PKR[^<]*2,800\.00/);
+ await b.form('add-bag',{qty:'1'},product._id);
+ assert.match(await b.nav('bag'),/Shipping<\/span><span>PKR[^<]*500\.00/);
+ assert.match(await b.nav('checkout'),/Total<\/span><span>PKR[^<]*3,300\.00/);
+ assert.equal(await b.form('place-order',{name:'Currency Buyer',phone:'0000000',address:'1 Test Street',city:'Test City',postalCode:'1234',country:'Pakistan',paymentMethod:'Cash on delivery'}),'');
+ const o=app.db.read().orders.find(o=>o.orderItems.some(i=>i.productId===product._id));assert.equal(o.paymentAmount,3300);
+ assert.match(await b.nav('invoice/'+o._id),/Shipping<\/span><span>PKR[^<]*500\.00/);
+ await a.nav('admin/business');assert.equal(await a.form('business',{defaultCurrency:'EUR','rate-PKR':'280','rate-EUR':'0.9','rate-GBP':'0.8','rate-AED':'3.67',shippingFeePkr:'500',freeShippingPkr:'',whatsapp:'',cities:''}),'');
+ await b.t.refreshGlobal();assert.match(await b.nav('product/'+product._id),/€9\.00/);
+ assert.match(await b.nav('invoice/'+o._id),/PKR[^<]*3,300\.00/);
+ assert.match(await a.nav('admin/products'),/Price \(EUR\)/);
+ }finally{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));app=priorApp;base=priorBase;}
 });

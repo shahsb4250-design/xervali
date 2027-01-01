@@ -1,5 +1,5 @@
 'use strict';
-const {fail,str,integer,cents}=require('./security'),{isImage}=require('./media');
+const {fail,str,integer,cents}=require('./security'),{isImage}=require('./media'),Money=require('./money');
 const id=()=>require('node:crypto').randomUUID();
 const now=()=>new Date().toISOString();
 const byId=(items,key)=>items.find(x=>x._id===key);
@@ -22,11 +22,11 @@ function quote(d,items,code,taxBps=0,shippingAddress){
  });
  const subtotal=orderItems.reduce((s,i)=>s+cents(i.price)*i.qty,0);
  const {discount,coupon}=couponFor(d,code,subtotal);
- const city=(typeof shippingAddress?.city==='string'&&typeof shippingAddress?.country==='string'&&shippingAddress.country.trim().toLowerCase()==='pakistan')?(d.settings.deliveryCities||[]).find(c=>c.city.toLowerCase()===shippingAddress.city.trim().toLowerCase()):null;const shipping=city?cents(city.fee):subtotal>=50000?0:1500;
+ const city=(typeof shippingAddress?.city==='string'&&typeof shippingAddress?.country==='string'&&shippingAddress.country.trim().toLowerCase()==='pakistan')?(d.settings.deliveryCities||[]).find(c=>c.city.toLowerCase()===shippingAddress.city.trim().toLowerCase()):null;const delivery=Money.shipping(d.settings,subtotal/100,city),shipping=cents(delivery.shippingPrice);
  const tax=Math.round((subtotal-discount)*taxBps/10000);
  const total=subtotal-discount+shipping+tax;
  if(total>100000000)fail(400,'Order exceeds maximum checkout total. Contact the concierge.');
- return {orderItems,itemsPrice:subtotal/100,shippingPrice:shipping/100,taxPrice:tax/100,discountAmount:discount/100,totalPrice:total/100,currency:'USD',couponCode:coupon?.code||null};
+ return {orderItems,itemsPrice:subtotal/100,shippingPrice:shipping/100,shippingPkr:delivery.shippingPkr,taxPrice:tax/100,discountAmount:discount/100,totalPrice:total/100,currency:'USD',couponCode:coupon?.code||null};
 }
 function address(v){if(!v||typeof v!=='object')fail(400,'Shipping address is required.');return Object.fromEntries([['name',2,100],['address',3,200],['city',2,100],['postalCode',2,30],['country',2,100],['phone',5,40]].map(([k,min,max])=>[k,str(v[k],k,min,max)]));}
 function productInput(d,v,old={}){
@@ -63,7 +63,7 @@ function createOrder(d,u,body,taxBps,method,paymentConfig){
  const q=quote(d,body.orderItems,body.couponCode,taxBps,a);
  if(body.expectedTotal!==undefined&&cents(body.expectedTotal)!==cents(q.totalPrice))fail(409,'Checkout total changed. Review your updated total before placing the order.');
  if(method==='Stripe'&&q.totalPrice<0.5)fail(400,'Card payment requires at least $0.50. Choose another method or contact the concierge.');
- const settlement=paymentConfig?require('./payments').payment(d.settings,paymentConfig,method,q.totalPrice):{};
+ const settlement=paymentConfig?require('./payments').payment(d.settings,paymentConfig,method,q):{};
  if(body.expectedPayment!==undefined&&body.expectedPayment!==settlement.paymentVersion)fail(409,'Payment details changed. Review checkout again.');
  if(settlement.paymentCurrency&&settlement.paymentCurrency!=='USD'&&!body.expectedPayment)fail(409,'Review the converted payment total before placing the order.');
  const order={...q,...settlement,_id:id(),orderNumber:'XV-'+id().slice(0,8).toUpperCase(),user:{_id:u._id,name:u.name,email:u.email},shippingAddress:a,idempotencyKey:key,requestFingerprint:fingerprint,paymentMethod:method,isPaid:false,paidAt:null,status:method==='Cash on delivery'?'Processing':'Awaiting payment',trackingNumber:'',createdAt:now()};

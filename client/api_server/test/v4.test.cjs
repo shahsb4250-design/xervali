@@ -152,7 +152,7 @@ test('81 admin payment methods and PKR: permission, precise quote, stale quote p
  assert.equal((await req('/settings')).result.paymentOptions,undefined);
  const payload={orderItems:[{productId:'prod_1',qty:1}],shippingAddress:addr,paymentMethod:custom.id};
  const q=(await req('/orders/quote',{method:'POST',body:payload})).result;
- assert.equal(q.paymentCurrency,'PKR');assert.equal(q.paymentAmount,q.totalPrice*280);
+ assert.equal(q.paymentCurrency,'PKR');assert.equal(q.paymentBreakdown.shippingPrice,500);assert.equal(q.paymentAmount,q.itemsPrice*280+500);
  await req('/orders',{method:'POST',session:buyer,body:{...payload,idempotencyKey:crypto.randomUUID()},expected:409});
  await req('/admin/payments',{method:'PUT',session:admin,body:{...method,id:custom.id,instructions:'Updated QA account'}});
  await req('/orders',{method:'POST',session:buyer,body:{...payload,idempotencyKey:crypto.randomUUID(),expectedPayment:q.paymentVersion},expected:409});
@@ -181,4 +181,29 @@ test('82 payment module: gateway readiness, independent instructions, fixed Stri
  assert.equal(P.payment(s,cfg,'Bank transfer',10).paymentInstructions,'QA bank');
  assert.equal(P.payment(s,cfg,'JazzCash (manual)',10).paymentInstructions,'legacy');
  assert.throws(()=>P.saveMethod(s,{label:'My bank',enabled:true,instructions:'Another'},cfg),/unique/);
+});
+test('84 flat PKR delivery, optional free shipping, city overrides and multi-currency settlement',async()=>{
+ const Money=require('../money'),C=require('../commerce');
+ const d=require('../store').initialData();
+ const cfg={cod:true,stripeReady:true};
+ const items=[{productId:'prod_1',qty:1}];
+ let q=C.quote(d,items,'',0);
+ assert.equal(q.shippingPkr,500);assert.equal(q.shippingPrice,1.81);
+ for(const cur of Money.currencies){
+  d.settings.defaultCurrency=cur;
+  const p=require('../payments').payment(d.settings,cfg,'Cash on delivery',q);
+  assert.equal(p.paymentCurrency,cur);
+  assert.equal(p.paymentBreakdown.totalPrice,p.paymentAmount);
+  if(cur==='PKR')assert.equal(p.paymentBreakdown.shippingPrice,500);
+ }
+ d.settings.rates={PKR:285,EUR:.91};
+ q=C.quote(d,items,'',0);assert.equal(q.shippingPkr,500);
+ assert.equal(Money.amounts(d.settings,q,'PKR').shippingPrice,500);
+ Money.saveShipping(d.settings,{feePkr:750,freeAbovePkr:null});
+ assert.equal(C.quote(d,items,'',0).shippingPkr,750);
+ Money.saveShipping(d.settings,{feePkr:500,freeAbovePkr:1000});
+ assert.equal(C.quote(d,items,'',0).shippingPkr,0);
+ d.settings.deliveryCities=[{city:'Lahore',fee:4}];
+ assert.equal(C.quote(d,items,'',0,addr).shippingPrice,4);
+ assert.throws(()=>Money.saveShipping(d.settings,{feePkr:-1}),/Invalid delivery fee/);
 });

@@ -181,11 +181,15 @@ def check_local(page,base,browser):
     form=staff.locator('[data-form=business]')
     form.locator('[name=defaultCurrency]').select_option('PKR')
     form.locator('[name=rate-PKR]').fill('280')
+    form.locator('[name=shippingFeePkr]').fill('500')
+    form.locator('[name=freeShippingPkr]').fill('')
     form.locator('[name=whatsapp]').fill('03001234567')
     form.locator('[name=whatsappEnabled]').check()
     form.locator('[name=whatsappMessage]').fill('Test support message')
     form.get_by_role('button',name='Save business settings').click()
     expect(staff.locator('#toast')).to_contain_text('Business settings saved')
+    visit(staff,base,'admin/products','Products')
+    expect(staff.locator('[data-form=admin-product]').get_by_text('Price (PKR)',exact=True)).to_be_visible()
     visit(staff,base,'admin/payments','Payment methods')
     form=staff.locator('[data-form=payment-method][data-id=""]')
     form.locator('[name=label]').fill('QA Local Wallet')
@@ -208,6 +212,8 @@ def check_local(page,base,browser):
     page.locator('[name=paymentMethod]').select_option(label='QA Local Wallet')
     expect(page.locator('#payment-details')).to_contain_text('QA account details')
     expect(page.locator('#payment-details')).to_contain_text('PKR')
+    expect(page.locator('.summary .summary-row').filter(has_text='Shipping')).to_contain_text('500.00')
+    expect(page.locator('.summary .summary-row').filter(has_text='Shipping')).to_contain_text('PKR')
     for n,v in [('phone','0123456789'),('address','Example street 1'),('city','Test City'),('postalCode','12345'),('country','Pakistan')]:
         page.locator('[data-form=place-order] [name='+n+']').fill(v)
     page.once('dialog',lambda d:d.accept())
@@ -218,6 +224,20 @@ def check_local(page,base,browser):
     page.locator('.order-card').first.get_by_role('link',name='Invoice').click()
     expect(page.locator('.invoice')).to_contain_text('Original payment amount:')
     expect(page.locator('.invoice')).to_contain_text('PKR')
+    expect(page.locator('.invoice .summary-row').filter(has_text='Shipping')).to_contain_text('500.00')
+    visit(staff,base,'admin/business','Business configuration')
+    form=staff.locator('[data-form=business]')
+    form.locator('[name=defaultCurrency]').select_option('EUR')
+    form.get_by_role('button',name='Save business settings').click()
+    expect(staff.locator('#toast')).to_contain_text('Business settings saved')
+    visit(staff,base,'admin/products','Products')
+    expect(staff.locator('[data-form=admin-product]').get_by_text('Price (EUR)',exact=True)).to_be_visible()
+    visit(page,base,'shop','The collection')
+    expect(page.locator('.product-card .price').first).to_contain_text('€')
+    page.locator('[data-preference=currency]').select_option('PKR')
+    expect(page.locator('.product-card .price').first).to_contain_text('PKR')
+    page.locator('[data-preference=currency]').select_option('')
+    expect(page.locator('.product-card .price').first).to_contain_text('€')
     # The upload and banner were actually written to the disposable local DB and displayed on a separate customer page.
     assert not errors,errors
     admin.close()
@@ -233,7 +253,7 @@ def run(base,live=False):
             deadline=time.monotonic()+240
             while True:
                 page.goto(base,wait_until='domcontentloaded')
-                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'WhatsApp number (03... or +92...)' in page.request.get(base+'/src/main.js').text():break
+                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'Flat delivery fee (PKR)' in page.request.get(base+'/src/main.js').text():break
                 if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
                 time.sleep(8)
             assert page.request.get(base+'/api/health').json()['status']=='online'

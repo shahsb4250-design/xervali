@@ -55,7 +55,7 @@ test('32 unit: roles enforce last admin, Google-only restriction, audit, session
 });
 test('33 unit: security validators and pure commerce quote, reservation, cancel, payment idempotency',()=>{
  assert.equal(S.email('ALICE@EXAMPLE.TEST'),'alice@example.test');assert.equal(S.cents(12.34),1234);assert.throws(()=>S.cents(-1),e=>e.status===400);assert.throws(()=>S.integer(1.25,'qty',1,9),e=>e.status===400);
- const d=initialData(),q=C.quote(d,[{productId:'prod_1',qty:2}],'WELCOME10',0);assert.equal(q.totalPrice,2250);assert.throws(()=>C.quote(d,[{productId:'prod_1',qty:100000}],'',0),e=>e.status===400||e.status===409);
+ const d=initialData(),q=C.quote(d,[{productId:'prod_1',qty:2}],'WELCOME10',0);assert.equal(q.totalPrice,2251.81);assert.throws(()=>C.quote(d,[{productId:'prod_1',qty:100000}],'',0),e=>e.status===400||e.status===409);
  const u={_id:'unit',name:'Unit',email:customer,role:'customer',loyaltyPoints:0};d.users.push(u);const o={user:{_id:u._id},isPaid:false,status:'Awaiting payment',totalPrice:12.75};C.markPaid(d,o);C.markPaid(d,o);assert.equal(u.loyaltyPoints,12);assert.equal(o.status,'Processing');
  const p=d.products[0],stock=p.stock;const reserved={isPaid:false,status:'Processing',orderItems:[{productId:p._id,qty:1}]};p.stock--;C.cancel(d,reserved);C.cancel(d,reserved);assert.equal(p.stock,stock);
 });
@@ -111,7 +111,7 @@ test('37 system: hosted catalog, search, checkout, idempotency, wishlist, suppor
   await req(b,'/chat/send',{method:'POST',session:staff.cookie,data:{text:'Hosted reply',targetUserId:u.data._id},expected:201});assert.equal((await req(a,'/chat/my',{session:u.cookie})).data.length,2);
   const address={name:'QA Customer',phone:'0000000000',address:'1 Test Street',city:'Test City',postalCode:'12345',country:'Test Country'};
   const order={orderItems:[{productId:'prod_1',qty:1}],shippingAddress:address,paymentMethod:'Cash on delivery',idempotencyKey:crypto.randomUUID(),couponCode:'WELCOME10'};
-  const quote=(await req(a,'/orders/quote',{method:'POST',data:order})).data;assert.equal(quote.totalPrice,1125);
+  const quote=(await req(a,'/orders/quote',{method:'POST',data:order})).data;assert.equal(quote.totalPrice,1126.81);
   const bought=await req(a,'/orders',{method:'POST',session:u.cookie,data:order,expected:201});const replay=await req(b,'/orders',{method:'POST',session:u.cookie,data:order,expected:200});assert.equal(bought.data._id,replay.data._id);
   await req(b,'/orders/'+bought.data._id,{session:customer2.cookie,expected:404});
   const initialStock=db.row.data.products.find(p=>p._id==='prod_1').stock;
@@ -119,8 +119,8 @@ test('37 system: hosted catalog, search, checkout, idempotency, wishlist, suppor
   await req(a,'/orders/'+bought.data._id+'/status',{method:'PUT',session:staff.cookie,data:{status:'Shipped',trackingNumber:'HOSTED-QA'}});
   await req(b,'/orders/'+bought.data._id+'/status',{method:'PUT',session:staff.cookie,data:{status:'Delivered'}});
   await req(a,'/orders/'+bought.data._id+'/confirm-cod',{method:'POST',session:staff.cookie,data:{}});
-  assert.equal((await req(b,'/analytics',{session:staff.cookie})).data.revenue,1125);
-  assert.equal((await req(a,'/loyalty',{session:u.cookie})).data.points,1125);
+  assert.equal((await req(b,'/analytics',{session:staff.cookie})).data.revenue,1126.81);
+  assert.equal((await req(a,'/loyalty',{session:u.cookie})).data.points,1126);
   assert.equal((await req(a,'/notifications',{session:staff.cookie})).data.unreadCount,1);
   const product={name:'Race item',category:'Timepieces',brand:'QA',price:1,originalPrice:1,stock:1,description:'Race test item',image:'/images/prod_1.webp'};
   const p=(await req(b,'/products',{method:'POST',session:staff.cookie,data:product,expected:201})).data;
