@@ -70,6 +70,7 @@ test('43 integration: real checkout, internal notes isolated, order and customer
  assert.ok(!JSON.stringify((await req('/orders/my',{session:user})).data).includes('Private note'));
  assert.ok(!JSON.stringify((await req('/orders/'+orderId,{session:user})).data).includes('Private note'));
  await req('/admin/orders/'+orderId+'/notes',{method:'POST',session:user,expected:403,data:{text:'no'}});
+ await req('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Packed'}});
  await req('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Shipped',trackingNumber:'QA-TRACK'}});
  await req('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Delivered'}});
  await req('/orders/'+orderId+'/confirm-cod',{method:'POST',session:staff});

@@ -53,7 +53,9 @@ test('54 business config: rates, city-specific quote, manual transfer enablement
  const o=(await req('/orders',{method:'POST',session:buyer,body:{orderItems:items,shippingAddress:addr,paymentMethod:'Bank transfer',expectedTotal:34,idempotencyKey:crypto.randomUUID()},expected:201})).result;orderId=o._id;assert.equal(o.status,'Awaiting payment');assert.equal(o.isPaid,false);
  await req('/orders/'+orderId+'/confirm-transfer',{method:'POST',session:buyer,body:{reference:'QA-REF'},expected:403});
  await req('/orders/'+orderId+'/status',{method:'PUT',session:admin,body:{status:'Shipped',trackingNumber:'QA'},expected:409});
+ await req('/orders/'+orderId+'/status',{method:'PUT',session:admin,body:{status:'Packed'},expected:409});
  await req('/orders/'+orderId+'/confirm-transfer',{method:'POST',session:admin,body:{reference:'QA-REF'}});
+ await req('/orders/'+orderId+'/status',{method:'PUT',session:admin,body:{status:'Packed'}});
  await req('/orders/'+orderId+'/status',{method:'PUT',session:admin,body:{status:'Shipped',trackingNumber:'QA',trackingUrl:'https://courier.example/track'}});
  await req('/orders/'+orderId+'/status',{method:'PUT',session:admin,body:{status:'Delivered'}});
  const paid=(await req('/orders/'+orderId,{session:buyer})).result;assert.equal(paid.isPaid,true);assert.equal(paid.trackingUrl,'https://courier.example/track');

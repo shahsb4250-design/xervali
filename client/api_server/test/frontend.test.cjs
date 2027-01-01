@@ -51,7 +51,7 @@ test('24 frontend admin routes and actual form actions, settings, order shipping
  const p=h.t.state.products.find(p=>p.name.includes('QA product'));await h.click('edit-product',p._id);assert.match(h.view(),/Edit product/);
  assert.equal(await h.form('admin-product',{name:'Edited frontend product',category:'Frontend Category',brand:'Xervali',price:'11',originalPrice:'15',stock:'2',description:'Updated',image:'/images/prod_1.webp'},p._id),'');assert.match(h.view(),/Edited frontend product/);await h.click('delete-product',p._id);assert.ok(!h.view().includes('Edited frontend product'));
  await h.nav('admin/coupons');assert.equal(await h.form('admin-coupon',{code:'FRONT10',discountType:'percentage',discountValue:'10',minPurchase:'0',expiryDate:'2099-12-31'}),'');assert.match(h.view(),/FRONT10/);
- await h.nav('admin/orders');const o=app.db.read().orders[0];assert.equal(await h.form('ship',{trackingNumber:'FRONTTRACK'},o._id),'');assert.match(h.view(),/FRONTTRACK/);await h.click('delivered',o._id);await h.click('confirm-cod',o._id);assert.match(h.view(),/Paid/);await h.click('issue-serial',o._id);assert.match(h.view(),/Authenticity code/);
+ await h.nav('admin/orders');const o=app.db.read().orders[0];assert.match(h.view(),/Mark packed/);await h.click('pack-order',o._id);assert.match(h.view(),/Packed/);assert.equal(await h.form('ship',{trackingNumber:'FRONTTRACK'},o._id),'');assert.match(h.view(),/FRONTTRACK/);await h.click('delivered',o._id);await h.click('confirm-cod',o._id);assert.match(h.view(),/Paid/);await h.click('issue-serial',o._id);assert.match(h.view(),/Authenticity code/);
  await h.nav('admin/notifications');await h.click('read-all');assert.match(h.view(),/0 unread/);
  await h.nav('admin/chat');const uid=app.db.read().users.find(u=>u.email==='customer@front.test')._id;assert.equal(await h.form('admin-message',{text:'Frontend admin reply'},uid),'');assert.match(h.view(),/Frontend admin reply/);
  await h.nav('admin/settings');assert.equal(await h.form('settings',{announcement:'Frontend test announcement',bannerActive:'on',conciergeStatus:'Open to test enquiries'}),'');assert.match(h.view(),/Frontend test announcement/);
@@ -161,6 +161,9 @@ test('Homepage merchandising UI publishes admin section order, labels, visibilit
  fields['position-hero1']='1';assert.match(await admin.form('homepage-layout',fields),/unique position/);
 });
 test('83 frontend business configuration, currency display, WhatsApp and custom payment details',async()=>{
+ const priorApp=app,priorBase=base;app=createApp({dataFile:':memory:'});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port;
+ try{
+ const passwordHash=await S.hashPassword(pass);app.db.update(d=>d.users.push({_id:'business-admin',name:'Business Admin',email:'customer@front.test',role:'admin',passwordHash,wishlist:[],createdAt:C.now()}));
  const a=makeHarness();await a.ready;await a.nav('login');await a.form('login',{email:'customer@front.test',password:pass});await a.nav('admin/business');
  assert.match(a.view(),/Default storefront and offline payment currency/);
  assert.equal(await a.form('business',{defaultCurrency:'PKR','rate-PKR':'280',whatsapp:'03001234567',whatsappEnabled:'on',whatsappMessage:'Hello & welcome',cities:''}),'');
@@ -174,6 +177,7 @@ test('83 frontend business configuration, currency display, WhatsApp and custom 
  assert.equal(await b.form('place-order',{name:'Currency Buyer',phone:'0000000',address:'1 Test Street',city:'Test City',postalCode:'1234',country:'Pakistan',paymentMethod:id}),'');
  assert.match(await b.nav('orders'),/QA wallet &amp; reference/);assert.match(b.view(),/PKR/);
  const o=app.db.read().orders.find(o=>o.paymentMethod===id);assert.match(await b.nav('invoice/'+o._id),/Original payment amount:.*PKR/);
+ }finally{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));app=priorApp;base=priorBase;}
 });
 test('85 currency follows admin forms, customer checkout, reporting and historical invoices',async()=>{
  const priorApp=app,priorBase=base;app=createApp({dataFile:':memory:'});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port;

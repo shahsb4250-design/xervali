@@ -116,6 +116,8 @@ test('37 system: hosted catalog, search, checkout, idempotency, wishlist, suppor
   await req(b,'/orders/'+bought.data._id,{session:customer2.cookie,expected:404});
   const initialStock=db.row.data.products.find(p=>p._id==='prod_1').stock;
   assert.equal(db.row.data.orders.length,1);assert.ok(initialStock>=0);
+  await req(a,'/orders/'+bought.data._id+'/status',{method:'PUT',session:staff.cookie,data:{status:'Packed'}});
+  await req(b,'/orders/'+bought.data._id+'/cancel',{method:'POST',session:u.cookie,data:{},expected:409});
   await req(a,'/orders/'+bought.data._id+'/status',{method:'PUT',session:staff.cookie,data:{status:'Shipped',trackingNumber:'HOSTED-QA'}});
   await req(b,'/orders/'+bought.data._id+'/status',{method:'PUT',session:staff.cookie,data:{status:'Delivered'}});
   await req(a,'/orders/'+bought.data._id+'/confirm-cod',{method:'POST',session:staff.cookie,data:{}});

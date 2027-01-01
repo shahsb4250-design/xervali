@@ -74,11 +74,37 @@ test('09 real COD order, client payment/price manipulation ignored, duplicate ke
 });
 test('10 admin delivery transitions, verified payment confirmation, loyalty, serial and verified review',async()=>{
  await api('/orders/'+orderId+'/confirm-cod',{method:'POST',session:staff,expected:409});await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Delivered'},expected:409});
+ await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Shipped'},expected:409});
+ await api('/orders/'+orderId+'/status',{method:'PUT',session:a,data:{status:'Packed'},expected:403});
+ const packed=(await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Packed'}})).data;assert.equal(packed.status,'Packed');assert.ok(packed.packedAt);
+ await api('/orders/'+orderId+'/cancel',{method:'POST',session:a,expected:409});
+ await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Processing'},expected:409});
+ assert.equal((await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Packed'}})).data.packedAt,packed.packedAt);
  await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Shipped'},expected:400});await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Shipped',trackingNumber:'TRACK123'}});
  await api('/orders/'+orderId+'/cancel',{method:'POST',session:a,expected:409});await api('/orders/'+orderId+'/status',{method:'PUT',session:staff,data:{status:'Delivered'}});
  const r=await api('/orders/'+orderId+'/confirm-cod',{method:'POST',session:staff});assert.equal(r.data.isPaid,true);assert.ok(r.data.paidAt);const pts=(await api('/loyalty',{session:a})).data.points;assert.equal(pts,1126);await api('/orders/'+orderId+'/confirm-cod',{method:'POST',session:staff});assert.equal((await api('/loyalty',{session:a})).data.points,pts);
  const issued=await api('/orders/'+orderId+'/serial',{method:'POST',session:staff});serial=issued.data.serialCode;assert.ok(serial);assert.equal((await api('/serial/'+serial)).data.verified,true);await api('/serial/fake',{expected:404});
  await api('/products/prod_1/reviews',{method:'POST',session:b,data:{rating:5,comment:'Fake'},expected:403});await api('/products/prod_1/reviews',{method:'POST',session:a,data:{rating:6,comment:'Invalid'},expected:400});const p=await api('/products/prod_1/reviews',{method:'POST',session:a,data:{rating:5,comment:'Verified test review'},expected:201});assert.equal(p.data.rating,5);assert.equal(p.data.numReviews,1);await api('/products/prod_1/reviews',{method:'POST',session:a,data:{rating:4,comment:'Duplicate'},expected:409});
+});
+test('packed order cancellation lock is atomic; admin can cancel unpaid packed order and restore stock',async()=>{
+ const initial=(await api('/products/prod_2')).data.stock;
+ const o=(await api('/orders',{method:'POST',session:a,data:create('Cash on delivery',[{productId:'prod_2',qty:1}]),expected:201})).data;
+ await api('/orders/'+o._id+'/status',{method:'PUT',session:staff,data:{status:'Packed'}});
+ const report=(await api('/admin/reports?days=7',{session:staff})).data;assert.equal(report.statuses.find(x=>x.status==='Packed').count,1);assert.ok(report.pending>=1);
+ await api('/orders/'+o._id+'/cancel',{method:'POST',session:a,expected:409});
+ await api('/orders/'+o._id+'/cancel',{method:'POST',session:b,expected:404});
+ assert.equal((await api('/products/prod_2')).data.stock,initial-1);
+ await api('/products/prod_2',{method:'DELETE',session:staff,expected:409});
+ await api('/orders/'+o._id+'/status',{method:'PUT',session:staff,data:{status:'Cancelled'}});
+ await api('/orders/'+o._id+'/status',{method:'PUT',session:staff,data:{status:'Cancelled'}});
+ assert.equal((await api('/products/prod_2')).data.stock,initial);
+ const r=(await api('/orders',{method:'POST',session:a,data:create('Cash on delivery',[{productId:'prod_2',qty:1}]),expected:201})).data;
+ const action=(path,method,session,data)=>fetch(base+'/api/orders/'+r._id+path,{method,headers:{Cookie:session,'X-Xervali-Request':'1','Content-Type':'application/json'},body:JSON.stringify(data||{})});
+ const [pack,cancel]=await Promise.all([action('/status','PUT',staff,{status:'Packed'}),action('/cancel','POST',a)]);
+ assert.deepEqual([pack.status,cancel.status].sort(),[200,409]);
+ const final=(await api('/orders/'+r._id,{session:a})).data;assert.equal(final.status,pack.status===200?'Packed':'Cancelled');
+ if(final.status==='Packed')await api('/orders/'+r._id+'/status',{method:'PUT',session:staff,data:{status:'Cancelled'}});
+ assert.equal((await api('/products/prod_2')).data.stock,initial);
 });
 test('11 cancellation restores stock exactly once; competing orders cannot oversell',async()=>{
  const p=(await api('/products/prod_7')).data;await api('/products/prod_7',{method:'PUT',session:staff,data:{stock:1}});
