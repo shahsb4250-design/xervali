@@ -2,7 +2,7 @@
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {Store,SupabaseStore}=require('./store'),{config}=require('./config');
 const {AsyncLocalStorage}=require('node:async_hooks'),{OWNER_EMAIL,LEGACY_OWNER_EMAIL,correctOwnerEmail,initialOwner,roleChange}=require('./identity');
-const S=require('./security'),C=require('./commerce'),I=require('./integrations'),A=require('./admin'),X=require('./advanced'),M=require('./media');
+const S=require('./security'),C=require('./commerce'),I=require('./integrations'),A=require('./admin'),X=require('./advanced'),M=require('./media'),P=require('./payments');
 const {fail,str,email,integer,cents,password,random,hash,hashPassword,checkPassword,publicUser,makeTotp,verifyTotp,verifyStripeSignature}=S;
 const {id,now,byId,quote,productInput,createOrder,cancel,markPaid}=C;
 const LIMIT=64*1024;
@@ -75,6 +75,7 @@ function createApp(overrides={}){
  }
  const seal=v=>S.encryptSecret(v,secretKey),unseal=v=>S.decryptSecret(v,secretKey);
  const stripeReady=!!(cfg.stripeKey&&cfg.stripeWebhook&&cfg.origin);
+ const paymentConfig={cod:cfg.cod,stripeReady};
  const recoveryReady=!!I.mailProvider(cfg);
  const external=cfg.fetch||fetch;
  const routes=[];
@@ -92,7 +93,7 @@ function createApp(overrides={}){
  function order(d,orderId,u){const o=d.orders.find(o=>o._id===orderId||o.orderNumber===orderId);if(!o||!can(u,'orders')&&o.user._id!==u._id)fail(404,'Order not found.');return o;}
  function orderView(o){const {idempotencyKey,requestFingerprint,stripeSessionId,staffNotes,...x}=o;return {...x,orderItems:x.orderItems.map(({unitCost,...i})=>i)};}
  route('GET','/health',null,async ()=>{await db.read();return {status:'online',storeName:'XERVALI',database:hosted?'PostgreSQL (Supabase)':'SQLite'};});
- route('GET','/config',null,async ()=>({googleClientId:cfg.googleClientId||null,passwordRecovery:recoveryReady,aiGuide:!!(cfg.openaiKey&&cfg.openaiModel),cartReminders:recoveryReady,paymentMethods:[...(cfg.cod?['Cash on delivery']:[]),...(stripeReady?['Stripe']:[]),...((await db.read()).settings.transferInstructions?['Bank transfer','Easypaisa (manual)','JazzCash (manual)']:[])],currency:'USD',taxRateBps:cfg.taxBps}));
+ route('GET','/config',null,async ()=>{const s=(await db.read()).settings,options=P.publicMethods(s,paymentConfig);return {googleClientId:cfg.googleClientId||null,passwordRecovery:recoveryReady,aiGuide:!!(cfg.openaiKey&&cfg.openaiModel),cartReminders:recoveryReady,paymentMethods:options.map(x=>x.id),paymentOptions:options,currency:P.currency(s),taxRateBps:cfg.taxBps};});
  route('POST','/auth/register',null,async ({b,res})=>{
   const e=email(b.email),name=str(b.name,'name',2,100),pw=await hashPassword(b.password);
   if(e===cfg.ownerEmail||(cfg.ownerEmail===OWNER_EMAIL&&e===LEGACY_OWNER_EMAIL))fail(409,'This address is reserved for the store owner.');
@@ -245,10 +246,10 @@ function createApp(overrides={}){
  route('POST','/coupons','admin',async ({b,u})=>[201,await db.update(d=>{const code=str(b.code,'code',2,50).toUpperCase();if(!/^[A-Z0-9_-]+$/.test(code))fail(400,'Invalid coupon code.');if(d.coupons.some(c=>c.code===code))fail(409,'Coupon already exists.');if(!['percentage','fixed'].includes(b.discountType))fail(400,'Invalid discount type.');const value=b.discountType==='percentage'?integer(b.discountValue,'percentage',1,100):cents(b.discountValue)/100;if(value<=0)fail(400,'Discount must be positive.');const expiry=str(b.expiryDate,'expiry date',10,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(expiry)||!Number.isFinite(Date.parse(expiry))||new Date(expiry).toISOString().slice(0,10)!==expiry||Date.parse(expiry+'T23:59:59Z')<Date.now())fail(400,'Choose a valid future expiration.');if(b.startsAt&&(!Number.isFinite(Date.parse(b.startsAt))||Date.parse(b.startsAt)>Date.parse(expiry+'T23:59:59Z')))fail(400,'Invalid promotion schedule.');const c={_id:id(),code,discountType:b.discountType,discountValue:value,minPurchase:cents(b.minPurchase??0)/100,expiryDate:expiry,...(b.startsAt?{startsAt:new Date(str(b.startsAt,'start time',1,40)).toISOString()}:{}),isActive:true,usageCount:0};d.coupons.push(c);A.activity(d,u,'Coupon created',c.code,'Promotion created');return c;})]);
  route('DELETE','/coupons/([^/]+)','admin',async ({p,u})=>await db.update(d=>{const c=byId(d.coupons,p[0]);if(!c)fail(404,'Coupon not found.');d.coupons=d.coupons.filter(c=>c._id!==p[0]);A.activity(d,u,'Coupon deleted',c.code,'Promotion removed');return {message:'Coupon removed.'};}));
  route('POST','/coupons/validate',null,async ({b})=>{const q=quote((await db.read()),b.orderItems,b.code,cfg.taxBps);return {valid:true,discountAmount:q.discountAmount,totalPrice:q.totalPrice};});
- route('POST','/orders/quote',null,async ({b})=>{const q=quote((await db.read()),b.orderItems,b.couponCode,cfg.taxBps,b.shippingAddress);q.orderItems=q.orderItems.map(({unitCost,...i})=>i);return q;});
+ route('POST','/orders/quote',null,async ({b})=>{const d=await db.read(),q=quote(d,b.orderItems,b.couponCode,cfg.taxBps,b.shippingAddress);if(b.paymentMethod)Object.assign(q,P.payment(d.settings,paymentConfig,b.paymentMethod,q.totalPrice));q.orderItems=q.orderItems.map(({unitCost,...i})=>i);return q;});
  route('POST','/orders','user',async ({b,u})=>{
-  const method=b.paymentMethod;const manual=['Bank transfer','Easypaisa (manual)','JazzCash (manual)'].includes(method)&&!!(await db.read()).settings.transferInstructions;if(!manual&&!(method==='Cash on delivery'&&cfg.cod)&&!(method==='Stripe'&&stripeReady))fail(400,'Selected payment method is unavailable.');
-  const result=await db.update(d=>{if(manual&&!d.settings.transferInstructions)fail(409,'Transfer payments are no longer available.');const r=createOrder(d,u,b,cfg.taxBps,method);if(r.created){const x=byId(d.users,u._id);x.savedCart=[];}return r;});return [result.created?201:200,orderView(result.order)];
+  const method=str(b.paymentMethod,'payment method',1,100);
+  const result=await db.update(d=>{const r=createOrder(d,u,b,cfg.taxBps,method,paymentConfig);if(r.created){const x=byId(d.users,u._id);x.savedCart=[];}return r;});return [result.created?201:200,orderView(result.order)];
  });
  route('GET','/orders/my','user',async ({u})=>(await db.read()).orders.filter(o=>o.user._id===u._id).map(orderView));
  route('GET','/orders','admin',async ()=>(await db.read()).orders.map(o=>({...orderView(o),staffNotes:o.staffNotes||[],reviewFlag:o.totalPrice>=2000?'High-value order — verify before shipping':o.paymentMethod!=='Cash on delivery'&&!o.isPaid?'Payment verification pending':''})));
@@ -272,7 +273,7 @@ function createApp(overrides={}){
   if(b.status==='Shipped'){o.trackingNumber=str(b.trackingNumber||o.trackingNumber,'tracking number',2,100);if(b.trackingUrl){const url=str(b.trackingUrl,'tracking URL',8,1000);if(!/^https:\/\//.test(url))fail(400,'Use HTTPS tracking URL.');o.trackingUrl=url;}}o.status=b.status;A.activity(d,u,'Order updated',o.orderNumber,o.status);return orderView(o);
  }));
  route('POST','/orders/([^/]+)/confirm-cod','admin',async ({p,u})=>await db.update(d=>{const o=order(d,p[0],u);if(o.paymentMethod!=='Cash on delivery'||o.status!=='Delivered')fail(409,'Only delivered cash-on-delivery orders can be confirmed.');if(!o.isPaid)A.activity(d,u,'Cash payment recorded',o.orderNumber,'COD confirmed');return orderView(markPaid(d,o));}));
- route('POST','/orders/([^/]+)/confirm-transfer','admin',async ({p,b,u})=>db.update(d=>{const o=order(d,p[0],u);if(!['Bank transfer','Easypaisa (manual)','JazzCash (manual)'].includes(o.paymentMethod)||o.status!=='Awaiting payment'||o.isPaid)fail(409,'Not awaiting a transfer.');const reference=str(b.reference,'verified transfer reference',3,150);if(d.orders.some(x=>x.transferReference===reference))fail(409,'Transfer reference already recorded.');o.transferReference=reference;A.activity(d,u,'Transfer payment recorded',o.orderNumber,'Manually verified');return orderView(markPaid(d,o));}));
+ route('POST','/orders/([^/]+)/confirm-transfer','admin',async ({p,b,u})=>db.update(d=>{const o=order(d,p[0],u);if(!(o.paymentKind==='manual'||['Bank transfer','Easypaisa (manual)','JazzCash (manual)'].includes(o.paymentMethod))||o.status!=='Awaiting payment'||o.isPaid)fail(409,'Not awaiting a transfer.');const reference=str(b.reference,'verified transfer reference',3,150);if(d.orders.some(x=>x.transferReference===reference))fail(409,'Transfer reference already recorded.');o.transferReference=reference;A.activity(d,u,'Transfer payment recorded',o.orderNumber,'Manually verified');return orderView(markPaid(d,o));}));
  route('GET','/wishlist','user',async ({u})=>(await db.read()).products.filter(x=>(u.wishlist||[]).includes(x._id)).map(publicProduct));
  route('POST','/wishlist','user',async ({u,b})=>await db.update(d=>{const x=byId(d.users,u._id);product(d,str(b.productId,'product ID'));x.wishlist=[...new Set([...(x.wishlist||[]),b.productId])];return d.products.filter(p=>x.wishlist.includes(p._id)).map(publicProduct);}));
  route('DELETE','/wishlist/([^/]+)','user',async ({u,p})=>await db.update(d=>{const x=byId(d.users,u._id);x.wishlist=(x.wishlist||[]).filter(i=>i!==p[0]);return d.products.filter(p=>x.wishlist.includes(p._id)).map(publicProduct);}));
@@ -292,7 +293,9 @@ function createApp(overrides={}){
  route('POST','/admin/products/import','admin',async ({b,u})=>await db.update(d=>{const r=X.importProducts(d,b.items);A.activity(d,u,'Products imported','Catalogue',String(r.count));return r;}));
  route('PUT','/admin/homepage','admin',async ({b,u})=>await db.update(d=>{const r=X.saveHomeLayout(d,b);A.activity(d,u,'Homepage layout updated','Storefront','Sections and hero slide order');return r;}));
  route('PUT','/admin/banners','admin',async ({b,u})=>await db.update(d=>{const r=X.banner(d,b);A.activity(d,u,'Banner updated',b.slot,'Merchandising');return r;}));
- route('PUT','/admin/business','admin',async ({b,u})=>await db.update(d=>{const r=X.businessSettings(d,b);A.activity(d,u,'Business settings updated','Store','Currency, delivery and SEO');return r;}));
+ route('GET','/admin/payments','admin',async ()=>P.methods((await db.read()).settings,paymentConfig));
+ route('PUT','/admin/payments','admin',async ({b,u})=>db.update(d=>{const p=P.saveMethod(d.settings,b,paymentConfig);A.activity(d,u,'Payment method updated',p.label,p.enabled?'Enabled':'Disabled');return p;}));
+ route('PUT','/admin/business','admin',async ({b,u})=>await db.update(d=>{if(Array.isArray(u.staffPermissions)&&Object.hasOwn(b,'transferInstructions'))fail(403,'Only full administrators may change payment details.');const r=X.businessSettings(d,b);A.activity(d,u,'Business settings updated','Store','Currency, delivery and SEO');return r;}));
  route('GET','/admin/finance','admin',async ()=>X.finance(await db.read()));
  route('POST','/admin/expenses','admin',async ({b,u})=>await db.update(d=>{const x=X.expense(d,b);A.activity(d,u,'Expense recorded',x.description,'Finance');return x;}));
  route('GET','/admin/suppliers','admin',async ()=>{const d=await db.read();return {suppliers:d.suppliers||[],purchases:d.purchases||[]};});
@@ -329,7 +332,7 @@ function createApp(overrides={}){
   if(c.isActive!==b.active){c.isActive=b.active;A.activity(d,u,b.active?'Coupon enabled':'Coupon paused',c.code,'Promotion updated');}return c;
  }));
  route('GET','/analytics','admin',async ()=>{const d=(await db.read());const paid=d.orders.filter(o=>o.isPaid&&!o.refundedAt);return {revenue:paid.reduce((s,o)=>s+cents(o.totalPrice),0)/100,totalOrders:d.orders.length,paidOrders:paid.length,customers:d.users.filter(u=>u.role==='customer').length,products:d.products.length,lowStock:d.products.filter(p=>p.stock<=5),recentOrders:d.orders.slice(0,5).map(orderView)};});
- route('GET','/settings',null,async ()=>(await db.read()).settings);
+ route('GET','/settings',null,async ()=>{const {paymentOptions,...settings}=(await db.read()).settings;return settings;});
  route('PUT','/settings','admin',async ({b,u})=>await db.update(d=>{if(Object.hasOwn(b,'announcement'))d.settings.announcement=str(b.announcement,'announcement',1,250);if(Object.hasOwn(b,'bannerActive')){if(typeof b.bannerActive!=='boolean')fail(400,'Invalid banner status.');d.settings.bannerActive=b.bannerActive;}if(Object.hasOwn(b,'conciergeStatus'))d.settings.conciergeStatus=str(b.conciergeStatus,'concierge status',1,250);for(const [field,label,max] of [['heroTitle','homepage headline',90],['heroSubtitle','homepage description',250],['heroLabel','homepage collection label',50]])if(Object.hasOwn(b,field))d.settings[field]=str(b[field],label,0,max);if(Object.hasOwn(b,'heroImage')){const image=str(b.heroImage,'homepage image',0,1000);if(image&&!M.isImage(image))fail(400,'Use an HTTPS image URL or local image.');d.settings.heroImage=image;}A.activity(d,u,'Store settings changed','Settings','Public storefront settings updated');return d.settings;}));
  route('GET','/serial/([^/]+)',null,async ({p})=>{const o=(await db.read()).orders.find(o=>o.serialCode===p[0]&&o.isPaid&&o.status==='Delivered');if(!o)fail(404,'No verified serial record found.');return {verified:true,products:o.orderItems.map(i=>i.name)};});
  route('POST','/orders/([^/]+)/serial','admin',async ({p,u})=>await db.update(d=>{const o=order(d,p[0],u);if(!o.isPaid||o.status!=='Delivered')fail(409,'Serials require a paid delivered order.');o.serialCode=o.serialCode||random().slice(0,24).toUpperCase();return orderView(o);}));

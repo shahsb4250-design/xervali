@@ -54,7 +54,7 @@ function productInput(d,v,old={}){
  
  return {...x,_id:old._id||id(),...(!old._id?{createdAt:now()}:old.createdAt?{createdAt:old.createdAt}:{}),reviews:old.reviews||[],rating:old.rating||0,numReviews:old.numReviews||0};
 }
-function createOrder(d,u,body,taxBps,method){
+function createOrder(d,u,body,taxBps,method,paymentConfig){
  const key=str(body.idempotencyKey,'checkout key',8,100);
  const old=d.orders.find(o=>o.user._id===u._id&&o.idempotencyKey===key);
  const fingerprint=require('./security').hash(JSON.stringify([Array.isArray(body.orderItems)?body.orderItems.map(i=>[i?.productId||i?.product,i?.qty,...(i?.variantId?[i.variantId]:[])]):null,body.couponCode||null,body.shippingAddress,method]));
@@ -63,7 +63,10 @@ function createOrder(d,u,body,taxBps,method){
  const q=quote(d,body.orderItems,body.couponCode,taxBps,a);
  if(body.expectedTotal!==undefined&&cents(body.expectedTotal)!==cents(q.totalPrice))fail(409,'Checkout total changed. Review your updated total before placing the order.');
  if(method==='Stripe'&&q.totalPrice<0.5)fail(400,'Card payment requires at least $0.50. Choose another method or contact the concierge.');
- const order={...q,_id:id(),orderNumber:'XV-'+id().slice(0,8).toUpperCase(),user:{_id:u._id,name:u.name,email:u.email},shippingAddress:a,idempotencyKey:key,requestFingerprint:fingerprint,paymentMethod:method,isPaid:false,paidAt:null,status:method==='Cash on delivery'?'Processing':'Awaiting payment',trackingNumber:'',createdAt:now()};
+ const settlement=paymentConfig?require('./payments').payment(d.settings,paymentConfig,method,q.totalPrice):{};
+ if(body.expectedPayment!==undefined&&body.expectedPayment!==settlement.paymentVersion)fail(409,'Payment details changed. Review checkout again.');
+ if(settlement.paymentCurrency&&settlement.paymentCurrency!=='USD'&&!body.expectedPayment)fail(409,'Review the converted payment total before placing the order.');
+ const order={...q,...settlement,_id:id(),orderNumber:'XV-'+id().slice(0,8).toUpperCase(),user:{_id:u._id,name:u.name,email:u.email},shippingAddress:a,idempotencyKey:key,requestFingerprint:fingerprint,paymentMethod:method,isPaid:false,paidAt:null,status:method==='Cash on delivery'?'Processing':'Awaiting payment',trackingNumber:'',createdAt:now()};
  for(const i of q.orderItems){const p=byId(d.products,i.productId);p.stock-=i.qty;if(i.variantId)p.variants.find(v=>v._id===i.variantId).stock-=i.qty;}
  d.orders.unshift(order);
  if(q.couponCode)d.coupons.find(c=>c.code===q.couponCode).usageCount++;

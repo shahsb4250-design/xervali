@@ -160,3 +160,18 @@ test('Homepage merchandising UI publishes admin section order, labels, visibilit
  const denied=await fetch(base+'/api/admin/homepage',{method:'PUT',headers:{'Content-Type':'application/json','X-Xervali-Request':'1'},body:JSON.stringify({sections,heroOrder:['hero1','hero2','hero3']})});assert.equal(denied.status,401);
  fields['position-hero1']='1';assert.match(await admin.form('homepage-layout',fields),/unique position/);
 });
+test('83 frontend business configuration, currency display, WhatsApp and custom payment details',async()=>{
+ const a=makeHarness();await a.ready;await a.nav('login');await a.form('login',{email:'customer@front.test',password:pass});await a.nav('admin/business');
+ assert.match(a.view(),/Default storefront and offline payment currency/);
+ assert.equal(await a.form('business',{defaultCurrency:'PKR','rate-PKR':'280',whatsapp:'923001234567',whatsappEnabled:'on',whatsappMessage:'Hello & welcome',cities:''}),'');
+ await a.nav('admin/payments');assert.match(a.view(),/Add manual payment method/);
+ assert.equal(await a.form('payment-method',{label:'QA Custom Wallet',instructions:'QA wallet & reference',enabled:'on'}),'');
+ const b=makeHarness();await b.ready;assert.match(b.view(),/floating-whatsapp/);assert.match(b.view(),/wa.me\/923001234567\?text=Hello%20%26%20welcome/);
+ assert.match(await b.nav('shop'),/PKR/);
+ await b.form('register',{name:'Currency Buyer',email:'currency@front.test',password:pass});await b.nav('product/prod_1');await b.form('add-bag',{qty:'1'},'prod_1');
+ const checkout=await b.nav('checkout');assert.match(checkout,/QA Custom Wallet/);assert.match(checkout,/Amount due \(estimated\)/);assert.match(checkout,/PKR/);
+ const id=b.t.state.config.paymentOptions.find(p=>p.label==='QA Custom Wallet').id;
+ assert.equal(await b.form('place-order',{name:'Currency Buyer',phone:'0000000',address:'1 Test Street',city:'Test City',postalCode:'1234',country:'Pakistan',paymentMethod:id}),'');
+ assert.match(await b.nav('orders'),/QA wallet &amp; reference/);assert.match(b.view(),/PKR/);
+ const o=app.db.read().orders.find(o=>o.paymentMethod===id);assert.match(await b.nav('invoice/'+o._id),/Original payment amount:.*PKR/);
+});

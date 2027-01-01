@@ -121,13 +121,13 @@ def check_local(page,base,browser):
     page.get_by_role('link',name='Continue to checkout').click();heading(page,'Checkout')
     for n,v in [('phone','0123456789'),('address','Example street 1'),('city','Test City'),('postalCode','12345'),('country','Test Country')]:
         page.locator('[data-form=place-order] [name='+n+']').fill(v)
-    page.get_by_role('button',name='Place order').click();heading(page,'Your orders');expect(page.locator('.order-card').first).to_be_visible()
+    page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='Place order').click();heading(page,'Your orders');expect(page.locator('.order-card').first).to_be_visible()
     visit(page,base,'admin','Access denied')
     admin=browser.new_context(viewport={'width':1440,'height':900});staff=admin.new_page()
     errors=[];staff.on('pageerror',lambda error:errors.append(str(error)))
     visit(staff,base,'login','Welcome back')
     staff.locator('input[name=email]').fill('qa-owner@example.test');staff.locator('input[name=password]').fill(PASSWORD);staff.locator('[data-form=login]').get_by_role('button',name='Sign in',exact=True).click();heading(staff,'Store management')
-    for route,label in [('overview','Store overview'),('inventory','Inventory'),('products','Products'),('categories','Categories'),('orders','Orders'),('customers','Customers & staff'),('coupons','Coupons|Promotions'),('notifications','Notifications'),('chat','Concierge conversations'),('activity','Activity log'),('settings','Store settings'),('banners','Banner studio'),('homepage','Homepage layout'),('finance','Finance'),('suppliers','Suppliers'),('returns','Returns'),('tickets','Customer support tickets'),('abandoned','Abandoned shopping bags'),('business','Business configuration'),('backup','Catalog backup')]:
+    for route,label in [('overview','Store overview'),('inventory','Inventory'),('products','Products'),('categories','Categories'),('orders','Orders'),('customers','Customers & staff'),('coupons','Coupons|Promotions'),('notifications','Notifications'),('chat','Concierge conversations'),('activity','Activity log'),('settings','Store settings'),('banners','Banner studio'),('homepage','Homepage layout'),('finance','Finance'),('suppliers','Suppliers'),('returns','Returns'),('tickets','Customer support tickets'),('abandoned','Abandoned shopping bags'),('business','Business configuration'),('payments','Payment methods'),('backup','Catalog backup')]:
         visit(staff,base,'admin/'+route,label)
         for size in SIZES:setsize(staff,size);width(staff)
     setsize(staff,SIZES[0]);visit(staff,base,'admin/products','Products')
@@ -164,6 +164,47 @@ def check_local(page,base,browser):
     expect(page.locator('[data-home-section=new-arrivals] .product-card')).to_have_count(2)
     expect(page.locator('[data-home-section=offers]')).to_have_count(0)
     for size in SIZES:setsize(page,size);width(page)
+    visit(staff,base,'admin/business','Business configuration')
+    form=staff.locator('[data-form=business]')
+    form.locator('[name=defaultCurrency]').select_option('PKR')
+    form.locator('[name=rate-PKR]').fill('280')
+    form.locator('[name=whatsapp]').fill('923001234567')
+    form.locator('[name=whatsappEnabled]').check()
+    form.locator('[name=whatsappMessage]').fill('Test support message')
+    form.get_by_role('button',name='Save business settings').click()
+    expect(staff.locator('#toast')).to_contain_text('Business settings saved')
+    visit(staff,base,'admin/payments','Payment methods')
+    form=staff.locator('[data-form=payment-method][data-id=""]')
+    form.locator('[name=label]').fill('QA Local Wallet')
+    form.locator('[name=instructions]').fill('QA account details (not a real payment destination)')
+    form.locator('[name=enabled]').check()
+    form.get_by_role('button',name='Add payment method').click()
+    expect(staff.locator('#toast')).to_contain_text('Payment method saved')
+    visit(page,base,'shop','The collection')
+    expect(page.locator('.product-card .price').first).to_contain_text('PKR')
+    whatsapp=page.locator('.floating-whatsapp')
+    expect(whatsapp).to_have_attribute('href','https://wa.me/923001234567?text=Test%20support%20message')
+    for size in SIZES:
+        setsize(page,size);width(page)
+        w=whatsapp.bounding_box(); c=page.locator('.floating-cart').bounding_box()
+        assert w and c and w['x']+w['width']<c['x'], 'Floating buttons overlap'
+    page.locator('.product-card button[data-action=quick-add]').first.click()
+    page.get_by_role('dialog',name='Shopping bag').get_by_role('button',name='Close').click()
+    expect(page.locator('.floating-cart .cart-count')).to_have_text('1')
+    visit(page,base,'checkout','Checkout')
+    page.locator('[name=paymentMethod]').select_option(label='QA Local Wallet')
+    expect(page.locator('#payment-details')).to_contain_text('QA account details')
+    expect(page.locator('#payment-details')).to_contain_text('PKR')
+    for n,v in [('phone','0123456789'),('address','Example street 1'),('city','Test City'),('postalCode','12345'),('country','Pakistan')]:
+        page.locator('[data-form=place-order] [name='+n+']').fill(v)
+    page.once('dialog',lambda d:d.accept())
+    page.get_by_role('button',name='Place order').click()
+    heading(page,'Your orders')
+    expect(page.locator('.order-card').first).to_contain_text('QA Local Wallet')
+    expect(page.locator('.order-card').first).to_contain_text('PKR')
+    page.locator('.order-card').first.get_by_role('link',name='Invoice').click()
+    expect(page.locator('.invoice')).to_contain_text('Original payment amount:')
+    expect(page.locator('.invoice')).to_contain_text('PKR')
     # The upload and banner were actually written to the disposable local DB and displayed on a separate customer page.
     assert not errors,errors
     admin.close()
@@ -179,7 +220,7 @@ def run(base,live=False):
             deadline=time.monotonic()+240
             while True:
                 page.goto(base,wait_until='domcontentloaded')
-                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'homepageSections' in page.request.get(base+'/src/main.js').text():break
+                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'floatingWhatsApp' in page.request.get(base+'/src/main.js').text():break
                 if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
                 time.sleep(8)
             assert page.request.get(base+'/api/health').json()['status']=='online'
