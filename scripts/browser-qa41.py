@@ -31,7 +31,7 @@ def check_receipt(browser):
         setsize(page,size);page.set_content(html)
         heading(page,'Thank you for your order')
         expect(page.get_by_text('XV-DEMO',exact=True)).to_be_visible()
-        expect(page.get_by_text(re.compile(r'PKR\s*3,300.00'),exact=True)).to_be_visible()
+        expect(page.get_by_text(re.compile(r'^PKR\s*3,300\.00$'))).to_be_visible()
         expect(page.get_by_role('link',name='View your order')).to_have_attribute('href','https://store.example.test/#orders')
         width(page)
         screenshot(page,'receipt-'+str(size[0]))
