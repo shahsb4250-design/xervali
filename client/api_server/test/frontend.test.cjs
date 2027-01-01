@@ -23,7 +23,7 @@ function makeHarness(){
  return {context,t,ready:context.__ready,view:()=>html,session:()=>session,msg,serial,toast,bag,cart,async googleLogin(credential){await googleCallback({credential});},async nav(hash){context.location.hash='#'+hash;await t.render();return html;},async form(type,values={},id=''){msg.textContent='';const f={dataset:{form:type,id},values,querySelector(s){return s==='[data-error]'?msg:s.includes('button')?el():null;},closest:()=>null};await t.runForm(f);return msg.textContent;},async click(action,id=''){await t.action({dataset:{action,id},disabled:false});}};
 }
 test('22 storefront JS loads and renders all public views against actual API',async()=>{
- const h=makeHarness();await h.ready;assert.match(h.view(),/Objects of<br>distinction/);assert.match(h.view(),/hero\.webp/);assert.equal((h.view().match(/class="product-card"/g)||[]).length,4);
+ const h=makeHarness();await h.ready;assert.match(h.view(),/Objects of<br>distinction/);assert.match(h.view(),/hero\.webp/);assert.match(h.view(),/New arrivals/);assert.match(h.view(),/Special offers/);assert.doesNotMatch(h.view(),/data-home-section="top-selling"/);
  let view=await h.nav('shop');assert.equal((view.match(/class="product-card"/g)||[]).length,8);
  await h.form('filters',{search:'chronograph',category:'all',sort:'price-asc',minPrice:'',maxPrice:''});view=await h.nav(h.context.location.hash.slice(1));assert.equal((view.match(/class="product-card"/g)||[]).length,1);assert.match(view,/Chronograph Royal Edition/);
  assert.match(await h.nav('product/prod_1'),/Add to bag/);assert.match(await h.nav('about'),/A considered collection/);assert.match(await h.nav('serial'),/Verify authenticity/);assert.ok(await h.form('serial',{code:'no-such-code'}));assert.match(await h.nav('unknown'),/Page not found/);
@@ -145,4 +145,18 @@ test('Customer sign-in stays in storefront, shows success toast and persistent c
  assert.match(await h.nav('home'),/class="cart-count">1<\/span>/);assert.doesNotMatch(h.view(),/class="account-cards"/);
  await h.click('logout');await h.nav('login');await h.form('login',{email:'customer@front.test',password:pass});assert.equal(h.context.location.hash,'#admin');assert.equal(h.toast.textContent,'Successfully logged in!');
  assert.doesNotMatch(await h.nav('admin'),/class="floating-cart"/);
+});
+
+test('Homepage merchandising UI publishes admin section order, labels, visibility, limits and hero order',async()=>{
+ const admin=makeHarness();await admin.ready;await admin.nav('login');await admin.form('login',{email:'customer@front.test',password:pass});
+ assert.match(await admin.nav('admin/homepage'),/Homepage layout/);
+ const sections=admin.t.state.merchandising.sections;
+ const fields={};sections.forEach((x,i)=>{fields['title-'+x.key]=x.key==='new-arrivals'?'Fresh finds <test>':x.title;fields['enabled-'+x.key]=x.key==='offers'?'':'on';fields['limit-'+x.key]='2';fields['position-'+x.key]=String(i===0?2:i===1?1:i+1)});
+ Object.assign(fields,{'position-hero1':'2','position-hero2':'1','position-hero3':'3'});
+ assert.equal(await admin.form('homepage-layout',fields),'');assert.equal(admin.toast.textContent,'Homepage layout published.');
+ const guest=makeHarness();await guest.ready;assert.match(guest.view(),/Fresh finds &lt;test&gt;/);assert.doesNotMatch(guest.view(),/data-home-section="offers"/);
+ assert.match(guest.view(),/Test second hero/);assert.ok(guest.view().indexOf('data-home-section="new-arrivals"')<guest.view().indexOf('data-home-section="categories"'));
+ assert.equal((guest.view().split('data-home-section="new-arrivals"')[1].split('</section>')[0].match(/class="product-card"/g)||[]).length,2);
+ const denied=await fetch(base+'/api/admin/homepage',{method:'PUT',headers:{'Content-Type':'application/json','X-Xervali-Request':'1'},body:JSON.stringify({sections,heroOrder:['hero1','hero2','hero3']})});assert.equal(denied.status,401);
+ fields['position-hero1']='1';assert.match(await admin.form('homepage-layout',fields),/unique position/);
 });

@@ -35,7 +35,7 @@ function createApp(overrides={}){
  if(/^\/api\/(?:coupons|admin\/coupons|admin\/abandoned)/.test(path))return 'marketing';
  if(/^\/api\/(?:chat|admin\/tickets)/.test(path))return 'support';
  if(/^\/api\/(?:analytics|admin\/reports|admin\/finance|admin\/expenses)/.test(path))return 'reports';
- if(/^\/api\/(?:settings|admin\/banners|admin\/business)/.test(path))return 'content';
+ if(/^\/api\/(?:settings|admin\/banners|admin\/homepage|admin\/business)/.test(path))return 'content';
  if(/^\/api\/admin\/(?:suppliers|purchases)/.test(path))return 'procurement';
  return null;}
  function checkCurrent(data){
@@ -222,6 +222,7 @@ function createApp(overrides={}){
   return await db.update(d=>{const x=byId(d.users,u._id);if(!x.totpSecret||verifyTotp(unseal(x.totpSecret),b.code,x.lastTotpStep)===null)fail(401,'Invalid authenticator code.');delete x.totpSecret;delete x.lastTotpStep;d.sessions=d.sessions.filter(s=>s.userId!==u._id);return {enabled:false};});
  });
  route('POST','/guide','user',async ({b,u})=>{if(!cfg.openaiKey||!cfg.openaiModel)fail(503,'AI guide is not configured.');await limit('shopping-guide:'+u._id,12,3600000);return I.shoppingGuide(cfg,str(b.question,'shopping question',1,300),(await db.read()).products,external);});
+ route('GET','/merchandising',null,async ()=>X.merchandising(await db.read()));
  route('GET','/products',null,async ({url})=>{
   const q=url.searchParams;let p=(await db.read()).products;
   const search=(q.get('search')||'').slice(0,120).toLowerCase();if(search)p=p.filter(x=>[x.name,x.brand,x.category,x.description].some(v=>v.toLowerCase().includes(search)));
@@ -289,6 +290,7 @@ function createApp(overrides={}){
  route('GET','/media/([^/]+)',null,async ({p,res})=>{const {bytes,type}=media.get(p[0]);res.writeHead(200,{'Content-Type':type,'Content-Length':bytes.length,'Cache-Control':'public,max-age=31536000,immutable','Content-Security-Policy':"default-src 'none'"});res.end(bytes);});
  route('GET','/admin/products','admin',async ()=> (await db.read()).products);
  route('POST','/admin/products/import','admin',async ({b,u})=>await db.update(d=>{const r=X.importProducts(d,b.items);A.activity(d,u,'Products imported','Catalogue',String(r.count));return r;}));
+ route('PUT','/admin/homepage','admin',async ({b,u})=>await db.update(d=>{const r=X.saveHomeLayout(d,b);A.activity(d,u,'Homepage layout updated','Storefront','Sections and hero slide order');return r;}));
  route('PUT','/admin/banners','admin',async ({b,u})=>await db.update(d=>{const r=X.banner(d,b);A.activity(d,u,'Banner updated',b.slot,'Merchandising');return r;}));
  route('PUT','/admin/business','admin',async ({b,u})=>await db.update(d=>{const r=X.businessSettings(d,b);A.activity(d,u,'Business settings updated','Store','Currency, delivery and SEO');return r;}));
  route('GET','/admin/finance','admin',async ()=>X.finance(await db.read()));

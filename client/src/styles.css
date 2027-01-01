@@ -295,3 +295,12 @@ html[dir=rtl] .shop-tools,html[dir=rtl] .product-tools{direction:rtl}html[dir=rt
 @media(max-width:700px){.floating-cart{right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));min-height:48px;gap:7px;padding:9px 13px}#app:has(.floating-cart) ~ #toast{bottom:calc(max(12px,env(safe-area-inset-bottom)) + 60px);right:12px;max-width:calc(100vw - 24px)}}
 @media(prefers-reduced-motion:reduce){.floating-cart{transition:none}}
 @media print{.floating-cart{display:none!important}}
+
+/* Homepage merchandising controls */
+.home-product-section .section-heading h2,.collection-section .section-heading h2{font-size:clamp(1.85rem,3vw,2.75rem)}
+.homepage-editor{display:grid;gap:12px}
+.home-section-editor{display:grid;grid-template-columns:minmax(130px,1.15fr) minmax(100px,.65fr) minmax(140px,1.1fr) 82px 100px;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.home-section-editor .field{margin:0;min-width:0}.home-section-editor .field input{width:100%;min-width:0}
+.home-section-editor>div{min-width:0}.home-section-editor .small-text{overflow-wrap:anywhere}
+@media(max-width:1000px){.home-section-editor{grid-template-columns:repeat(2,minmax(0,1fr))}.home-section-editor>div:first-child{grid-column:1/-1}}
+@media(max-width:480px){.home-section-editor{gap:8px}.home-section-editor>div:first-child{grid-column:1/-1}.home-section-editor .field:has(input[type=text]){grid-column:1/-1}}

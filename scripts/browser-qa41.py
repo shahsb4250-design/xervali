@@ -85,7 +85,7 @@ def check_local(page,base,browser):
     expect(form.get_by_role('alert')).to_contain_text('Passwords do not match')
     form.locator('[name=confirmPassword]').fill(PASSWORD);form.get_by_role('button',name='Create account',exact=True).click();expect(page.locator('.store-home')).to_be_visible()
     expect(page.locator('#toast')).to_contain_text('Account created successfully')
-    page.locator('.account-menu summary').click();page.locator('.account-popover').get_by_role('button',name='Sign out').click()
+    page.locator('.account-menu summary').click();page.locator('.account-popover').get_by_role('button',name='Sign out').click();expect(page.locator('#toast')).to_have_text('Signed out.')
     for size in [SIZES[0],SIZES[2],SIZES[3]]:
         setsize(page,size);visit(page,base,'login','Welcome back')
         page.locator('[name=email]').fill('browser-customer@example.test')
@@ -99,7 +99,7 @@ def check_local(page,base,browser):
         assert box and box['y']>=0 and box['x']+box['width']<=size[0] and box['y']+box['height']<=size[1]
         assert toast and toast['y']+toast['height']<=box['y'], 'Toast overlaps cart'
         cart.click();heading(page,'Your shopping bag|Your bag');width(page)
-        page.locator('.account-menu summary').click();page.locator('.account-popover').get_by_role('button',name='Sign out').click()
+        page.locator('.account-menu summary').click();page.locator('.account-popover').get_by_role('button',name='Sign out').click();expect(page.locator('#toast')).to_have_text('Signed out.')
     visit(page,base,'login','Welcome back')
     page.locator('[name=email]').fill('browser-customer@example.test');page.locator('[name=password]').fill(PASSWORD)
     page.locator('[data-form=login]').get_by_role('button',name='Sign in',exact=True).click();expect(page.locator('.store-home')).to_be_visible()
@@ -127,7 +127,7 @@ def check_local(page,base,browser):
     errors=[];staff.on('pageerror',lambda error:errors.append(str(error)))
     visit(staff,base,'login','Welcome back')
     staff.locator('input[name=email]').fill('qa-owner@example.test');staff.locator('input[name=password]').fill(PASSWORD);staff.locator('[data-form=login]').get_by_role('button',name='Sign in',exact=True).click();heading(staff,'Store management')
-    for route,label in [('overview','Store overview'),('inventory','Inventory'),('products','Products'),('categories','Categories'),('orders','Orders'),('customers','Customers & staff'),('coupons','Coupons|Promotions'),('notifications','Notifications'),('chat','Concierge conversations'),('activity','Activity log'),('settings','Store settings'),('banners','Banner studio'),('finance','Finance'),('suppliers','Suppliers'),('returns','Returns'),('tickets','Customer support tickets'),('abandoned','Abandoned shopping bags'),('business','Business configuration'),('backup','Catalog backup')]:
+    for route,label in [('overview','Store overview'),('inventory','Inventory'),('products','Products'),('categories','Categories'),('orders','Orders'),('customers','Customers & staff'),('coupons','Coupons|Promotions'),('notifications','Notifications'),('chat','Concierge conversations'),('activity','Activity log'),('settings','Store settings'),('banners','Banner studio'),('homepage','Homepage layout'),('finance','Finance'),('suppliers','Suppliers'),('returns','Returns'),('tickets','Customer support tickets'),('abandoned','Abandoned shopping bags'),('business','Business configuration'),('backup','Catalog backup')]:
         visit(staff,base,'admin/'+route,label)
         for size in SIZES:setsize(staff,size);width(staff)
     setsize(staff,SIZES[0]);visit(staff,base,'admin/products','Products')
@@ -142,6 +142,13 @@ def check_local(page,base,browser):
     assert form.locator('input[data-media-url]').input_value().startswith(urls[1])
     form.get_by_role('button',name='Add product',exact=True).click();expect(staff.locator('#toast')).to_contain_text('Product saved',timeout=30000)
     expect(staff.get_by_text('QA image upload product',exact=True)).to_be_visible(timeout=30000)
+    visit(staff,base,'admin/homepage','Homepage layout')
+    layout=staff.locator('[data-form=homepage-layout]')
+    layout.locator('[name=title-new-arrivals]').fill('Fresh arrivals QA')
+    layout.locator('[name=enabled-offers]').uncheck()
+    layout.locator('[name=limit-new-arrivals]').fill('2')
+    layout.get_by_role('button',name='Publish homepage layout').click()
+    expect(staff.locator('#toast')).to_contain_text('Homepage layout published')
     visit(staff,base,'admin/banners','Banner studio')
     form=staff.locator('[data-form=banner][data-id=hero1]');form.locator('..').locator('summary').click()
     form.locator('[name=title]').fill('Browser QA banner headline')
@@ -153,6 +160,9 @@ def check_local(page,base,browser):
     print('All admin views, product image upload and reordering, banner upload/save verified; checking customer refresh',flush=True)
     visit(page,base,'home','Browser QA banner headline')
     expect(page.locator('.hero-photo')).to_have_attribute('src',banner_url)
+    expect(page.locator('[data-home-section=new-arrivals] h2')).to_have_text('Fresh arrivals QA')
+    expect(page.locator('[data-home-section=new-arrivals] .product-card')).to_have_count(2)
+    expect(page.locator('[data-home-section=offers]')).to_have_count(0)
     for size in SIZES:setsize(page,size);width(page)
     # The upload and banner were actually written to the disposable local DB and displayed on a separate customer page.
     assert not errors,errors
@@ -169,7 +179,7 @@ def run(base,live=False):
             deadline=time.monotonic()+240
             while True:
                 page.goto(base,wait_until='domcontentloaded')
-                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'finishAuthentication' in page.request.get(base+'/src/main.js').text():break
+                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'homepageSections' in page.request.get(base+'/src/main.js').text():break
                 if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
                 time.sleep(8)
             assert page.request.get(base+'/api/health').json()['status']=='online'

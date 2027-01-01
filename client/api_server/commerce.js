@@ -52,7 +52,7 @@ function productInput(d,v,old={}){
  if(old._id&&d.orders.some(o=>['Processing','Awaiting payment','Shipped'].includes(o.status)&&o.orderItems.some(i=>i.productId===old._id&&((i.variantId&&!x.variants.some(v=>v._id===i.variantId))||(!i.variantId&&x.variants.length)))))fail(409,'An active order uses a removed variant.');
  if(x.variants.length){x.stock=x.variants.reduce((s,v)=>s+v.stock,0);if(x.stock>100000)fail(400,'Combined stock exceeds limit.');x.price=Math.min(...x.variants.map(v=>v.price));x.originalPrice=Math.max(x.price,x.originalPrice);}
  
- return {...x,_id:old._id||id(),reviews:old.reviews||[],rating:old.rating||0,numReviews:old.numReviews||0};
+ return {...x,_id:old._id||id(),...(!old._id?{createdAt:now()}:old.createdAt?{createdAt:old.createdAt}:{}),reviews:old.reviews||[],rating:old.rating||0,numReviews:old.numReviews||0};
 }
 function createOrder(d,u,body,taxBps,method){
  const key=str(body.idempotencyKey,'checkout key',8,100);
