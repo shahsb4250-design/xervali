@@ -67,3 +67,21 @@ test('receipt HTML escapes customer and product text, retains actual order amoun
  const order={orderNumber:'XV-QA',createdAt:'2027-01-01',user:{name:'<img src=x onerror=alert(1)>',email:'buyer@example.test'},status:'Processing',paymentMethod:'Cash on delivery',paymentCurrency:'PKR',paymentAmount:3300,paymentBreakdown:{itemsPrice:2800,shippingPrice:500,discountAmount:0,taxPrice:0},orderItems:[{name:'A & B <script>',qty:1}]};
  const message=OE.message({origin:'https://store.example.test'},order,'customer');assert.match(message.html,/&lt;img src=x onerror=alert\(1\)&gt;/);assert.match(message.html,/A &amp; B &lt;script&gt;/);assert.doesNotMatch(message.html,/<script>|<img src=x/);assert.match(message.html,/PKR[^<]*3,300\.00/);assert.match(message.html,/Not yet paid/);assert.match(message.html,/https:\/\/store.example.test\/#orders/);assert.match(message.text,/Order: XV-QA/);
 });
+
+test('customer receipt prefers configured Resend without disrupting Gmail admin alerts, and does not double-send on failure',async()=>{
+ const smtp=[],api=[];
+ const cfg={origin:'https://store.example.test',gmailUser:'store@gmail.com',gmailAppPassword:'abcdefghijklmnop',resendKey:'test',resetFrom:'XERVALI <store@example.test>',gmailTransportFactory:()=>({sendMail:async m=>{smtp.push(m);return {accepted:[m.to.address],rejected:[]};},close(){}})};
+ const request=async(url,opts)=>{api.push({url,body:JSON.parse(opts.body)});return {ok:true};};
+ assert.equal(I.mailProvider(cfg,'customer'),'resend');
+ assert.equal(I.mailProvider(cfg,'admin'),'gmail');
+ assert.equal(I.mailProvider({...cfg,resendKey:''},'customer'),'gmail');
+ const key='a'.repeat(64);
+ await I.sendOrderEmail(cfg,buyer,'Receipt','Text',key,request,'<p>Receipt</p>','customer');
+ await I.sendOrderEmail(cfg,owner,'Alert','Text',key,request,'<p>Alert</p>','admin');
+ assert.equal(api.length,1);assert.deepEqual(api[0].body.to,[buyer]);assert.equal(api[0].body.from,cfg.resetFrom);
+ assert.equal(smtp.length,1);assert.equal(smtp[0].to.address,owner);
+ await assert.rejects(I.sendOrderEmail(cfg,buyer,'Receipt','Text',key,async()=>({ok:false,status:503}),'<p>Receipt</p>','customer'),e=>e.status===502);
+ assert.equal(smtp.length,1);
+ await I.sendOrderEmail({...cfg,resendKey:''},buyer,'Receipt','Text',key,request,undefined,'customer');
+ assert.equal(smtp.length,2);assert.equal(smtp[1].to.address,buyer);
+});

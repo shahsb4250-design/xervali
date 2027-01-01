@@ -52,7 +52,7 @@ async function dispatch(db,cfg,orderId,request,manualKind,resend=false){
  });
  await Promise.all(claim.map(async j=>{
   let status='sent';
-  try{await sendOrderEmail(cfg,j.to,j.subject,j.text,j.key,request,j.html);}catch{status='failed';}
+  try{await sendOrderEmail(cfg,j.to,j.subject,j.text,j.key,request,j.html,j.kind);}catch{status='failed';}
   console.info('XERVALI order email '+j.kind+' '+status+' for '+orderId);
   await db.update(d=>{const slot=d.orders.find(x=>x._id===orderId)?.orderEmails?.[j.kind];if(slot?.attempt===j.attempt){slot.status=status;slot.finishedAt=Date.now();if(status==='sent')slot.sentAt=now();delete slot.attempt;}});
  }));

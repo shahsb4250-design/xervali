@@ -23,8 +23,11 @@ async function stripeRequest(cfg,endpoint,params,key,request=fetch){
   return result;
  }catch{fail(502,'Payment provider is unavailable. Retry using your existing order.');}
 }
-function mailProvider(cfg){
+function mailProvider(cfg,recipientRole){
  if(!cfg.origin)return null;
+ // Customer order receipts can use a verified transactional sender even when
+ // Gmail remains configured for administrator alerts and recovery.
+ if(recipientRole==='customer'&&cfg.resendKey&&cfg.resetFrom)return 'resend';
  if(/^[a-z0-9._%+-]+@gmail\.com$/i.test(cfg.gmailUser||'')&&/^[a-z]{16}$/i.test(cfg.gmailAppPassword||''))return 'gmail';
  if(cfg.resendKey&&cfg.resetFrom)return 'resend';
  return null;
@@ -36,8 +39,8 @@ function mailDiagnostic(error,provider){
  const stage=['CONN','CONNECT','AUTH','AUTH PLAIN','AUTH LOGIN','EHLO','STARTTLS','MAIL FROM','RCPT TO','DATA'].includes(error?.command)?error.command:'unknown';
  const status=Number(error?.responseCode);return {provider,code,stage,...(Number.isInteger(status)&&status>=400&&status<=599?{status}:{})};
 }
-async function sendMail(cfg,to,subject,text,request=fetch,key,kind='cart',html){
- const provider=mailProvider(cfg);
+async function sendMail(cfg,to,subject,text,request=fetch,key,kind='cart',html,recipientRole){
+ const provider=mailProvider(cfg,recipientRole);
  try{
   if(provider==='gmail'){
    const create=cfg.gmailTransportFactory||require('nodemailer').createTransport;
@@ -74,9 +77,9 @@ async function shoppingGuide(cfg,question,products,request=fetch){
 async function sendCartReminder(cfg,to,key,request=fetch){
  return sendMail(cfg,to,'Your saved XERVALI shopping bag','Your saved shopping bag is ready when you are. Sign in and recover your bag from '+cfg.origin+'/#tools\nTo stop reminders, save your bag with reminders unchecked in Shopping tools.',request,key);
 }
-async function sendOrderEmail(cfg,to,subject,text,key,request=fetch,html){
+async function sendOrderEmail(cfg,to,subject,text,key,request=fetch,html,recipientRole){
  // Only a single plain mailbox is permitted; never parse display names or lists.
  if(!/^[^\s@,;<>:"()\[\]\\]+@[^\s@,;<>:"()\[\]\\]+\.[^\s@,;<>:"()\[\]\\]+$/.test(to))fail(400,'Invalid order email recipient.');
- return sendMail(cfg,to,subject,text,request,key,'order',html);
+ return sendMail(cfg,to,subject,text,request,key,'order',html,recipientRole);
 }
 module.exports={sendOrderEmail,googleCredential,stripeRequest,mailProvider,mailReset,shoppingGuide,sendCartReminder};
