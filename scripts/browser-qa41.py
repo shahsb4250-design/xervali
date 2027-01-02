@@ -281,8 +281,12 @@ def run(base,live=False):
             deadline=time.monotonic()+240
             while True:
                 page.goto(base,wait_until='domcontentloaded')
-                if page.locator('meta[name=xervali-release][content="4.1.0"]').count() and 'top:50%;left:50%;transform:translate(-50%,-50%)' in page.request.get(base+'/src/styles.css').text() and 'Resend confirmation email' in page.request.get(base+'/src/main.js').text():break
-                if time.monotonic()>deadline:raise RuntimeError('Vercel has not served release 4.1.0')
+                # Match deployed assets to this checkout, independent of button copy.
+                if all(page.request.get(base+'/'+asset).body()==(ROOT/'client'/asset).read_bytes()
+                       for asset in ('src/main.js','src/styles.css')):
+                    response=page.request.get(base+'/api/storefront')
+                    if response.ok and response.json().get('user') is None:break
+                if time.monotonic()>deadline:raise RuntimeError('Vercel has not served the expected storefront assets and API')
                 time.sleep(8)
             assert page.request.get(base+'/api/health').json()['status']=='online'
         check_guest(page,base,live)
