@@ -128,3 +128,25 @@ test('Google-created Gmail customers can recover via email, keep Google sign-in 
   assert.equal(app.db.read().users.find(u=>u.email===second).passwordHash,undefined);
  }finally{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));}
 });
+
+test('temporary SMTP refusal retries once, ambiguous and permanent failures never retry',async()=>{
+ for(const [status,expected] of [[451,2],[550,1],[undefined,1]]){
+  let count=0;
+  const config={...cfg,gmailUser:'store@gmail.com',gmailTransportFactory:()=>({sendMail:async m=>{
+   if(++count===1)throw Object.assign(Error(),{code:status?'EMESSAGE':'ETIMEDOUT',command:'DATA',responseCode:status});
+   return {accepted:[m.to.address],rejected:[]};
+  },close(){}})};
+  const attempt=I.mailReset(config,'buyer@example.test','012345');
+  if(expected===2)await attempt;else await assert.rejects(attempt,e=>e.status===502);
+  assert.equal(count,expected);
+ }
+});
+test('recovery and shopping reminders reject recipient lists before provider submission',async()=>{
+ const config={...cfg,resendKey:'test',resetFrom:'store@example.test'};
+ let calls=0;const request=async()=>{calls++;return {ok:true}};
+ for(const bad of ['a,b@example.test','x@example.test\r\nBcc: y@example.test','a@example.test;other@example.test']){
+  await assert.rejects(I.mailReset(config,bad,'012345',request),e=>e.status===400);
+  await assert.rejects(I.sendCartReminder(config,bad,'test',request),e=>e.status===400);
+ }
+ assert.equal(calls,0);
+});

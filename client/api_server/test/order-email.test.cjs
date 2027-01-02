@@ -27,6 +27,7 @@ test('order received sends both emails once, preserves settlement currency, hand
   await req('/orders','POST',body,b.cookie);assert.equal(sent.length,2);
   failCustomer=true;
   const failed=await req('/orders','POST',{...body,idempotencyKey:crypto.randomUUID()},b.cookie);assert.equal(failed.status,201);assert.equal(sent.length,4);
+  assert.equal(failed.data.confirmationEmail.status,'failed');
   const oid=failed.data._id;const list=await req('/orders','GET',null,a.cookie);assert.equal(list.data.find(o=>o._id===oid).orderEmails.customer.status,'failed');
   assert.equal(list.data.find(o=>o._id===oid).orderEmails.admin.status,'sent');
   assert.equal((await req('/orders/'+oid+'/email/customer/retry','POST',{},b.cookie)).status,403);
@@ -50,6 +51,22 @@ test('order received sends both emails once, preserves settlement currency, hand
   app.db.update(d=>{delete d.orders.find(o=>o._id===firstId).orderEmails;});
   const previous=await req(resendPath,'POST',{},a.cookie);assert.equal(previous.status,200);assert.equal(sent.at(-1).to.address,buyer);assert.equal(sent.length,7);
   assert.equal(app.db.read().orders.length,2);
+  assert.equal(sent.at(-1).html,undefined);assert.doesNotMatch(sent.at(-1).text,/https?:/);assert.match(sent.at(-1).text,/PKR/);
+  const adminPath='/orders/'+oid+'/email/admin/resend';
+  assert.equal((await req(adminPath,'POST',{},b.cookie)).status,403);
+  assert.equal((await req(adminPath,'POST',{},a.cookie)).status,409);
+  app.db.update(d=>{d.orders.find(o=>o._id===oid).orderEmails.admin.finishedAt=Date.now()-61000;});
+  const copy=await req(adminPath,'POST',{email:'other@example.test'},a.cookie);
+  assert.equal(copy.status,200);assert.equal(copy.data.orderEmails.admin.status,'sent');
+  assert.equal(sent.length,8);assert.equal(sent.at(-1).to.address,owner);assert.equal(sent.at(-1).html,undefined);
+  assert.ok(sent.at(-1).text.includes(failed.data.orderNumber));assert.doesNotMatch(sent.at(-1).text,/https?:/);
+  assert.equal((await req(adminPath,'POST',{},a.cookie)).status,409);
+  const uid=app.db.read().users.find(x=>x.email===buyer)._id;
+  app.db.update(d=>{const x=d.users.find(y=>y._id===uid);x.cartRecovery=true;x.savedCart=orderItems;x.cartUpdatedAt=new Date(Date.now()-7200000).toISOString();});
+  const cartPath='/admin/abandoned/'+uid+'/remind';
+  const reminders=await Promise.all([req(cartPath,'POST',{},a.cookie),req(cartPath,'POST',{},a.cookie)]);
+  assert.deepEqual(reminders.map(x=>x.status).sort(),[200,409]);assert.equal(sent.length,9);
+  assert.equal(sent.at(-1).to.address,buyer);
  }finally{app.server.closeAllConnections();await new Promise(r=>app.server.close(r));}
 });
 test('order mail selects an active administrator, never a demoted owner or unauthorized staff member',()=>{

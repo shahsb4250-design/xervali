@@ -47,6 +47,12 @@ async function dispatch(db,cfg,orderId,request,manualKind,resend=false){
    if(slot.status==='sent')slot.generation=(slot.generation||0)+1;
    const attempt=id();Object.assign(slot,{status:'sending',attempts:slot.attempts+1,startedAt:Date.now(),attempt});
    jobs.push({kind,to,attempt,key:hash(o._id+':'+kind+(slot.generation?':'+slot.generation:'')),...message(cfg,o,kind)});
+   if(manualKind&&resend){
+    const job=jobs.at(-1);
+    job.subject='XERVALI order summary '+o.orderNumber+(kind==='admin'?' (admin)':'');
+    job.text=['XERVALI order '+o.orderNumber,'Status: '+o.status,'Total: '+new Intl.NumberFormat('en-US',{style:'currency',currency:o.paymentCurrency||'USD',currencyDisplay:'code'}).format(o.paymentAmount??o.totalPrice),'',kind==='admin'?'Open Orders in your administrator dashboard for details.':'Open My orders in your XERVALI account for the full receipt.'].join('\n');
+    delete job.html;
+   }
   }
   return jobs;
  });

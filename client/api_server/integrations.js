@@ -40,6 +40,8 @@ function mailDiagnostic(error,provider){
  const status=Number(error?.responseCode);return {provider,code,stage,...(Number.isInteger(status)&&status>=400&&status<=599?{status}:{})};
 }
 async function sendMail(cfg,to,subject,text,request=fetch,key,kind='cart',html,recipientRole){
+ // Validate one mailbox before every transport, including recovery and cart reminders.
+ if(typeof to!=='string'||to.length>254||/[\x00-\x1f\x7f]/.test(to)||!/^[^\s@,;<>:"()\[\]\\]+@[^\s@,;<>:"()\[\]\\]+\.[^\s@,;<>:"()\[\]\\]+$/.test(to))fail(400,'Invalid email recipient.');
  const provider=mailProvider(cfg,recipientRole);
  try{
   if(provider==='gmail'){
@@ -55,6 +57,13 @@ async function sendMail(cfg,to,subject,text,request=fetch,key,kind='cart',html,r
     }catch(error){
      const safe=mailDiagnostic(error,provider);
      if(port===465&&['ECONNECTION','ETIMEDOUT','ESOCKET'].includes(safe.code)&&['CONN','CONNECT','EHLO','STARTTLS'].includes(safe.stage)){console.warn('XERVALI Gmail SMTP connection retry',JSON.stringify(safe));continue;}
+     // A temporary negative SMTP reply explicitly declines this message.
+     // Never retry ambiguous DATA timeouts, permanent refusals or auth errors.
+     if(port===465&&safe.status>=400&&safe.status<500&&['MAIL FROM','RCPT TO','DATA'].includes(safe.stage)){
+      console.warn('XERVALI temporary SMTP refusal',JSON.stringify(safe));
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      continue;
+     }
      throw error;
     }finally{transport.close();}
    }
@@ -78,8 +87,6 @@ async function sendCartReminder(cfg,to,key,request=fetch){
  return sendMail(cfg,to,'Your saved XERVALI shopping bag','Your saved shopping bag is ready when you are. Sign in and recover your bag from '+cfg.origin+'/#tools\nTo stop reminders, save your bag with reminders unchecked in Shopping tools.',request,key);
 }
 async function sendOrderEmail(cfg,to,subject,text,key,request=fetch,html,recipientRole){
- // Only a single plain mailbox is permitted; never parse display names or lists.
- if(!/^[^\s@,;<>:"()\[\]\\]+@[^\s@,;<>:"()\[\]\\]+\.[^\s@,;<>:"()\[\]\\]+$/.test(to))fail(400,'Invalid order email recipient.');
  return sendMail(cfg,to,subject,text,request,key,'order',html,recipientRole);
 }
 module.exports={sendOrderEmail,googleCredential,stripeRequest,mailProvider,mailReset,shoppingGuide,sendCartReminder};

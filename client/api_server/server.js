@@ -250,7 +250,10 @@ function createApp(overrides={}){
  route('POST','/orders','user',async ({b,u})=>{
   const method=str(b.paymentMethod,'payment method',1,100);
   const result=await db.update(d=>{const r=createOrder(d,u,b,cfg.taxBps,method,paymentConfig);if(r.created){const x=byId(d.users,u._id);x.savedCart=[];OE.initialize(r.order);}return r;});
-  try{await OE.dispatch(backend,cfg,result.order._id,external);}catch{console.error('XERVALI order email bookkeeping unavailable');}
+  try{
+   await OE.dispatch(backend,cfg,result.order._id,external);
+   if(recoveryReady)result.order=order(await db.read(),result.order._id,u);
+  }catch{console.error('XERVALI order email bookkeeping unavailable');}
   return [result.created?201:200,orderView(result.order)];
  });
  route('GET','/orders/my','user',async ({u})=>(await db.read()).orders.filter(o=>o.user._id===u._id).map(orderView));
@@ -261,6 +264,13 @@ function createApp(overrides={}){
   await OE.dispatch(db,cfg,o._id,external,p[1]);
   const fresh=order(await db.read(),o._id,u);
   return {orderEmails:OE.view(fresh)};
+ });
+ route('POST','/orders/([^/]+)/email/admin/resend','admin',async ({p,u})=>{
+  await limit('admin-order-email:'+u._id,10,3600000);
+  const o=order(await db.read(),p[0],u);
+  if(!o.orderEmails)fail(409,'No previous administrator alert recorded.');
+  await OE.dispatch(db,cfg,o._id,external,'admin',true);
+  return {orderEmails:OE.view(order(await db.read(),o._id,u))};
  });
  route('POST','/orders/([^/]+)/email/customer/resend','user',async ({p,u})=>{
   const o=order(await db.read(),p[0],u);
@@ -337,7 +347,26 @@ function createApp(overrides={}){
  route('GET','/cart/saved','user',async ({u})=>({items:u.savedCart||[],recovery:!!u.cartRecovery}));
  route('PUT','/cart/saved','user',async ({u,b})=>db.update(d=>{const x=byId(d.users,u._id);if(!Array.isArray(b.items)||b.items.length>50)fail(400,'Invalid saved bag.');x.savedCart=b.items.map(i=>({productId:product(d,str(i.productId,'product'))._id,qty:integer(i.qty,'quantity',1,99),...(i.variantId?{variantId:str(i.variantId,'variant')}: {})}));if(JSON.stringify(x.savedCart)!==JSON.stringify(u.savedCart||[])||x.cartRecovery!==(b.recovery===true))x.cartUpdatedAt=now();x.cartRecovery=b.recovery===true;return {message:'Bag saved.'};}));
  route('GET','/admin/abandoned','admin',async ()=>{const d=await db.read();return d.users.filter(u=>u.cartRecovery&&u.savedCart?.length&&Date.parse(u.cartUpdatedAt)<Date.now()-3600000).map(u=>({id:u._id,name:u.name,email:u.email,updatedAt:u.cartUpdatedAt,items:u.savedCart.length,reminded:u.cartRemindedAt===u.cartUpdatedAt}));});
- route('POST','/admin/abandoned/([^/]+)/remind','admin',async ({p,u})=>{if(!recoveryReady)fail(503,'Configure the transactional email service first.');const d=await db.read(),target=byId(d.users,p[0]);if(!target?.cartRecovery||!target.savedCart?.length||Date.parse(target.cartUpdatedAt)>=Date.now()-3600000||target.cartRemindedAt===target.cartUpdatedAt)fail(409,'This bag is not eligible for another reminder.');const stamp=target.cartUpdatedAt;await limit('cart-reminder:'+target._id,3,86400000);await I.sendCartReminder(cfg,target.email,hash(target._id+stamp),external);await db.update(d=>{const x=byId(d.users,target._id);if(x)x.cartRemindedAt=stamp;A.activity(d,u,'Cart reminder sent',target.name,'Opted-in shopping bag');});return {message:'Reminder sent.'};});
+ route('POST','/admin/abandoned/([^/]+)/remind','admin',async ({p,u})=>{
+  if(!recoveryReady)fail(503,'Configure the transactional email service first.');
+  await limit('cart-reminder:'+p[0],3,86400000);
+  const claim=crypto.randomUUID();
+  const target=await db.update(d=>{
+   const x=byId(d.users,p[0]);
+   if(!x?.cartRecovery||!x.savedCart?.length||!(Date.parse(x.cartUpdatedAt)<Date.now()-3600000)||x.cartRemindedAt===x.cartUpdatedAt||(x.reminderClaim?.stamp===x.cartUpdatedAt&&x.reminderClaim.until>Date.now()))fail(409,'This bag is not eligible for another reminder.');
+   x.reminderClaim={claim,stamp:x.cartUpdatedAt,until:Date.now()+300000};
+   return {id:x._id,stamp:x.cartUpdatedAt,email:x.email};
+  });
+  let accepted=false;
+  try{await I.sendCartReminder(cfg,target.email,hash(target.id+target.stamp),external);accepted=true;}
+  finally{await backend.update(d=>{
+   const x=byId(d.users,target.id);
+   if(x?.reminderClaim?.claim!==claim)return;
+   delete x.reminderClaim;
+   if(accepted){if(x.cartUpdatedAt===target.stamp)x.cartRemindedAt=target.stamp;A.activity(d,u,'Cart reminder accepted',target.id,'Opted-in shopping bag');}
+  });}
+  return {message:'Reminder accepted by email provider.'};
+ });
  route('GET','/admin/reports','admin',async ({url})=>A.report(await db.read(),Number(url.searchParams.get('days')||30)));
  route('GET','/admin/inventory','admin',async ()=>A.inventory(await db.read()));
  route('POST','/admin/inventory/adjust','admin',async ({u,b})=>await db.update(d=>A.adjustStock(d,u,b)));

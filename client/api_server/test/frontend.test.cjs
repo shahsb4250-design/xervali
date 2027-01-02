@@ -36,7 +36,7 @@ test('23 frontend customer forms: registration, wishlist, bag persistence, quant
  assert.equal(await h.form('bag-qty',{qty:'2'},'prod_1'),'');assert.match(h.view(),/\$2,500\.00/);
  assert.equal(await h.form('coupon',{code:'WELCOME10'}),'');assert.match(h.view(),/\$2,251\.81/);
  assert.ok(await h.form('coupon',{code:'INVALID'}));
- assert.match(await h.nav('checkout'),/Delivery details/);
+ h.t.state.config.passwordRecovery=true;assert.match(await h.nav('checkout'),/Delivery details/);assert.match(h.view(),/customer@front.test/);
  assert.equal(await h.form('place-order',{name:'Frontend Customer',phone:'0000000',address:'1 Test Street',city:'Test City',postalCode:'1234',country:'Test Country',paymentMethod:'Cash on delivery'}),'');
  assert.equal(h.t.state.bag.length,0);assert.match(await h.nav('orders'),/Unpaid/);assert.match(h.view(),/\$2,251\.81/);
  assert.match(await h.nav('concierge'),/Personal concierge/);assert.equal(await h.form('message',{text:'Frontend concierge test'}),'');assert.match(h.view(),/Frontend concierge test/);
