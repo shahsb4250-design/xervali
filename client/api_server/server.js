@@ -47,7 +47,7 @@ function createApp(overrides={}){
  }
  const db={
   async read(){const data=await backend.read();checkCurrent(data);return data;},
-  async update(fn){return backend.update(data=>{checkCurrent(data);return fn(data);});}
+  async update(fn){const result=await backend.update(data=>{checkCurrent(data);return fn(data);});guestCache=null;return result;}
  };
  let initPromise;
  function ready(){
@@ -93,7 +93,8 @@ function createApp(overrides={}){
  function order(d,orderId,u){const o=d.orders.find(o=>o._id===orderId||o.orderNumber===orderId);if(!o||!can(u,'orders')&&o.user._id!==u._id)fail(404,'Order not found.');return o;}
  function orderView(o){const {idempotencyKey,requestFingerprint,stripeSessionId,staffNotes,orderEmails,...x}=o;return {...x,confirmationEmail:OE.customerView(o),orderItems:x.orderItems.map(({unitCost,...i})=>i)};}
  route('GET','/health',null,async ()=>{await db.read();return {status:'online',storeName:'XERVALI',database:hosted?'PostgreSQL (Supabase)':'SQLite'};});
- route('GET','/config',null,async ()=>{const s=(await db.read()).settings,options=P.publicMethods(s,paymentConfig);return {googleClientId:cfg.googleClientId||null,passwordRecovery:recoveryReady,aiGuide:!!(cfg.openaiKey&&cfg.openaiModel),cartReminders:recoveryReady,paymentMethods:options.map(x=>x.id),paymentOptions:options,currency:P.currency(s),taxRateBps:cfg.taxBps};});
+ function storeConfig(s){const options=P.publicMethods(s,paymentConfig);return {googleClientId:cfg.googleClientId||null,passwordRecovery:recoveryReady,aiGuide:!!(cfg.openaiKey&&cfg.openaiModel),cartReminders:recoveryReady,paymentMethods:options.map(x=>x.id),paymentOptions:options,currency:P.currency(s),taxRateBps:cfg.taxBps};}
+ route('GET','/config',null,async ()=>storeConfig((await db.read()).settings));
  route('POST','/auth/register',null,async ({b,res})=>{
   const e=email(b.email),name=str(b.name,'name',2,100),pw=await hashPassword(b.password);
   if(e===cfg.ownerEmail||(cfg.ownerEmail===OWNER_EMAIL&&e===LEGACY_OWNER_EMAIL))fail(409,'This address is reserved for the store owner.');
@@ -379,7 +380,35 @@ function createApp(overrides={}){
   if(c.isActive!==b.active){c.isActive=b.active;A.activity(d,u,b.active?'Coupon enabled':'Coupon paused',c.code,'Promotion updated');}return c;
  }));
  route('GET','/analytics','admin',async ()=>{const d=(await db.read());const paid=d.orders.filter(o=>o.isPaid&&!o.refundedAt);return {revenue:paid.reduce((s,o)=>s+cents(o.totalPrice),0)/100,totalOrders:d.orders.length,paidOrders:paid.length,customers:d.users.filter(u=>u.role==='customer').length,products:d.products.length,lowStock:d.products.filter(p=>p.stock<=5),recentOrders:d.orders.slice(0,5).map(orderView)};});
- route('GET','/settings',null,async ()=>{const {paymentOptions,...settings}=(await db.read()).settings;return {...settings,announcement:/^Complimentary shipping on orders of \$500 or more$/i.test(settings.announcement||'')?'Delivery fee shown at checkout':settings.announcement,rates:Money.rates(settings),shippingPolicy:Money.shippingPolicy(settings)};});
+ function publicSettings({paymentOptions,...settings}){return {...settings,announcement:/^Complimentary shipping on orders of \$500 or more$/i.test(settings.announcement||'')?'Delivery fee shown at checkout':settings.announcement,rates:Money.rates(settings),shippingPolicy:Money.shippingPolicy(settings)};}
+ route('GET','/settings',null,async ()=>publicSettings((await db.read()).settings));
+ // Cache only sanitized public fields for two seconds per hosted instance.
+ // Any authenticated bootstrap gets a fresh snapshot, never another visitor's session.
+ let guestCache=null;
+ function catalogue(d){
+  return {config:storeConfig(d.settings),settings:publicSettings(d.settings),products:d.products.map(publicProduct),categories:d.categories,merchandising:X.merchandising(d)};
+ }
+ function guestCatalogue(){
+  if(!hosted)return db.read().then(catalogue);
+  if(guestCache&&guestCache.until>Date.now())return guestCache.pending;
+  const entry={until:Infinity};
+  entry.pending=db.read().then(d=>{const data=catalogue(d);entry.until=Date.now()+2000;return data;}).catch(err=>{
+   if(guestCache===entry)guestCache=null;
+   throw err;
+  });
+  guestCache=entry;
+  return entry.pending;
+ }
+ route('GET','/storefront',null,async ({req,url})=>{
+  const token=sessionToken(req);
+  if(url.searchParams.get('catalog')==='1')return guestCatalogue();
+  if(!/^[a-f0-9]{64}$/.test(token))return {...await guestCatalogue(),user:null,wishlist:[],recovery:false};
+  const d=await db.read(),digest=hash(token);
+  const session=d.sessions.find(s=>s.hash===digest&&s.expires>Date.now());
+  const user=session&&byId(d.users,session.userId);
+  const saved=new Set(user?.wishlist||[]);
+  return {...catalogue(d),user:user?publicUser(user):null,wishlist:d.products.filter(p=>saved.has(p._id)).map(p=>p._id),recovery:!!user?.cartRecovery};
+ });
  route('PUT','/settings','admin',async ({b,u})=>await db.update(d=>{if(Object.hasOwn(b,'announcement'))d.settings.announcement=str(b.announcement,'announcement',1,250);if(Object.hasOwn(b,'bannerActive')){if(typeof b.bannerActive!=='boolean')fail(400,'Invalid banner status.');d.settings.bannerActive=b.bannerActive;}if(Object.hasOwn(b,'conciergeStatus'))d.settings.conciergeStatus=str(b.conciergeStatus,'concierge status',1,250);for(const [field,label,max] of [['heroTitle','homepage headline',90],['heroSubtitle','homepage description',250],['heroLabel','homepage collection label',50]])if(Object.hasOwn(b,field))d.settings[field]=str(b[field],label,0,max);if(Object.hasOwn(b,'heroImage')){const image=str(b.heroImage,'homepage image',0,1000);if(image&&!M.isImage(image))fail(400,'Use an HTTPS image URL or local image.');d.settings.heroImage=image;}A.activity(d,u,'Store settings changed','Settings','Public storefront settings updated');return d.settings;}));
  route('GET','/serial/([^/]+)',null,async ({p})=>{const o=(await db.read()).orders.find(o=>o.serialCode===p[0]&&o.isPaid&&o.status==='Delivered');if(!o)fail(404,'No verified serial record found.');return {verified:true,products:o.orderItems.map(i=>i.name)};});
  route('POST','/orders/([^/]+)/serial','admin',async ({p,u})=>await db.update(d=>{const o=order(d,p[0],u);if(!o.isPaid||o.status!=='Delivered')fail(409,'Serials require a paid delivered order.');o.serialCode=o.serialCode||random().slice(0,24).toUpperCase();return orderView(o);}));

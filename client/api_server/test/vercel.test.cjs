@@ -186,3 +186,54 @@ test('Hosted one-time owner merge prevents old customer credentials from grantin
   await login(b,OWNER_EMAIL,newPw,401);await req(b,'/auth/profile',{session:customer.cookie,expected:401});await req(b,'/auth/profile',{session:old.cookie,expected:401});
  }finally{if(b)await b.stop();}
 });
+
+test('Storefront shares only public catalogue data and isolates signed-in visitors',async()=>{
+ const db=mockDatabase(),app=await host(db);
+ try{
+  const first=await req(app,'/storefront');
+  assert.equal(first.headers.get('cache-control'),'no-store');
+  assert.equal(first.data.user,null);
+  const reads=db.requests;
+  const catalog=await req(app,'/storefront?catalog=1');
+  assert.equal(db.requests-reads,1); // only the per-IP rate check
+  assert.deepEqual(Object.keys(catalog.data).sort(),['categories','config','merchandising','products','settings']);
+  for(const name of Object.keys(catalog.data))assert.deepEqual(catalog.data[name],(await req(app,'/'+name)).data);
+  const a=await register(app,customer),b=await register(app,other);
+  const profile=await req(app,'/storefront',{session:a.cookie});
+  assert.equal(profile.data.user.email,customer);
+  assert.equal(profile.data.user.passwordHash,undefined);
+  const publicResult=await req(app,'/storefront?catalog=1',{session:a.cookie});
+  assert.equal(publicResult.data.user,undefined);
+  const second=await req(app,'/storefront',{session:b.cookie});
+  assert.equal(second.data.user.email,other);
+  assert.equal((await req(app,'/storefront')).data.user,null);
+  assert.ok(!JSON.stringify(publicResult.data).includes(customer));
+  assert.ok(!JSON.stringify(second.data).includes(customer));
+ }finally{await app.stop();}
+});
+
+test('Concurrent writes isolate request identity, rollback, return values and inventory across instances',async()=>{
+ const {AsyncLocalStorage}=require('node:async_hooks'),scope=new AsyncLocalStorage();
+ const db=mockDatabase(),options={url,key,ownerFactory:()=>initialOwner(pw),request:db.fetch};
+ const stores=[new SupabaseStore(options),new SupabaseStore(options)];
+ await Promise.all(stores.map(s=>s.ready()));
+ await stores[0].update(d=>{d.remaining=40;d.buyers=[];});
+ const results=await Promise.allSettled(Array.from({length:80},(_,i)=>scope.run(i,()=>stores[i%2].update(d=>{
+  assert.equal(scope.getStore(),i);
+  if(!d.remaining)throw Error('sold out');
+  d.remaining--;d.buyers.push(i);
+  if(i%5===0)throw Error('intentional rollback');
+  return d.buyers;
+ }))));
+ const state=await stores[0].read();
+ assert.equal(state.remaining,0);assert.equal(state.buyers.length,40);
+ assert.equal(new Set(state.buyers).size,40);
+ for(const [id,r] of results.entries()){
+  if(r.status==='rejected'){assert.match(r.reason.message,/sold out|intentional rollback/);assert.ok(!state.buyers.includes(id));}
+  else{assert.equal(r.value.at(-1),id);assert.ok(state.buyers.includes(id));assert.notEqual(id%5,0);}
+ }
+ db.down=true;
+ const failures=await Promise.allSettled(Array.from({length:4},()=>stores[0].update(d=>d.remaining++)));
+ assert.ok(failures.every(x=>x.status==='rejected'&&x.reason.status===503));
+ db.down=false;assert.equal((await stores[0].read()).remaining,0);
+});

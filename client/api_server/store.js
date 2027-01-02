@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
+const {AsyncLocalStorage}=require('node:async_hooks');
 const seed=require('./data/catalog.json');
 const {fail}=require('./security');
 function initialData(owner=null){
@@ -61,14 +62,52 @@ class SupabaseStore {
   return this.readyPromise;
  }
  async read(){await this.ready();const snap=await this.snapshot();if(!snap)fail(503,'Database state is missing.');return snap.data;}
+ // A short FIFO per warm instance prevents a burst of writes all competing
+ // for the same revision. Each callback retains its request's auth context.
+ writeQueue=[];
+ draining=false;
  async update(fn){
   await this.ready();
+  if(this.writeQueue.length>=1024)fail(503,'The store is busy. Please retry your request.');
+  return new Promise((resolve,reject)=>{
+   this.writeQueue.push({apply:AsyncLocalStorage.bind(fn),resolve,reject,queued:Date.now()});
+   if(!this.draining)void this.drainWrites();
+  });
+ }
+ async drainWrites(){
+  this.draining=true;
+  try{
+   while(this.writeQueue.length){
+    const batch=this.writeQueue.splice(0,16);
+    try{
+     if(Date.now()-batch[0].queued>10000)fail(503,'The store is busy. Please retry your request.');
+     const results=await this.commitBatch(batch);
+     for(const [index,outcome] of results.entries()){
+      if(outcome.ok)batch[index].resolve(outcome.value);
+      else batch[index].reject(outcome.error);
+     }
+    }catch(error){for(const task of batch)task.reject(error);}
+   }
+  }finally{this.draining=false;}
+ }
+ async commitBatch(batch){
   for(let attempt=0;attempt<10;attempt++){
    const snap=await this.snapshot();if(!snap)fail(503,'Database state is missing.');
-   const result=fn(snap.data);if(result&&typeof result.then==='function')throw Error('Async transaction not allowed');
-   const rows=await this.call('xervali_state?id=eq.1&revision=eq.'+snap.revision,'PATCH',{revision:snap.revision+1,data:snap.data},'return=representation');
+   // Use isolated drafts so a failed transaction cannot change the next
+   // customer's state. Replay the entire sequence if another instance won.
+   const results=batch.map(task=>{
+    try{
+     const draft=batch.length===1?snap.data:structuredClone(snap.data);
+     const value=task.apply(draft);
+     if(value&&typeof value.then==='function')throw Error('Async transaction not allowed');
+     snap.data=draft;
+     return {ok:true,value};
+    }catch(error){return {ok:false,error};}
+   });
+   if(!results.some(item=>item.ok))return results;
+   const rows=await this.call('xervali_state?id=eq.1&revision=eq.'+snap.revision+'&select=revision','PATCH',{revision:snap.revision+1,data:snap.data},'return=representation');
    if(!Array.isArray(rows)||rows.length>1)fail(503,'Invalid database write response.');
-   if(rows.length===1)return result;
+   if(rows.length===1)return results;
    await new Promise(r=>setTimeout(r,Math.min(250,12*2**attempt)+Math.random()*20));
   }
   fail(503,'The store is busy. Please retry your request.');
